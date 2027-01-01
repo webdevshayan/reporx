@@ -77,6 +77,64 @@ describe("ensureSchema repairs foreign table shapes (round-2 root cause)", () =>
     client.close();
   });
 
+  it("FK-safe rebuild: repairing a REFERENCED parent table preserves parent AND child rows", async () => {
+    const path = `/tmp/reporx-fixer-${Date.now()}-e.db`;
+    const client = freshClient(path);
+    // Foreign-shaped orgs (extra NOT NULL column our DDL lacks) that repos rows reference.
+    await client.execute(`CREATE TABLE orgs (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_account_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      legacy_flag INTEGER NOT NULL DEFAULT 1
+    )`);
+    await client.execute(`INSERT INTO orgs (id, owner_account_id, name, created_at) VALUES ('org_keep1', 4242, 'Keep Me', 123)`);
+    await client.execute(`INSERT INTO orgs (id, owner_account_id, name, created_at) VALUES ('org_keep2', 4243, 'Keep Me Too', 456)`);
+    // Child rows referencing the parent (foreign_keys enforced in file: mode).
+    await client.execute(`PRAGMA foreign_keys = ON`);
+    await client.execute(`CREATE TABLE repos (
+      id TEXT PRIMARY KEY NOT NULL,
+      org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+      gh_owner TEXT NOT NULL,
+      gh_name TEXT NOT NULL,
+      added_at INTEGER NOT NULL
+    )`);
+    await client.execute(`INSERT INTO repos (id, org_id, gh_owner, gh_name, added_at) VALUES ('repo_child1', 'org_keep1', 'a', 'b', 789)`);
+
+    await ensureSchema(client); // repair must not fail on the FK and must keep rows
+    __setClientForTests(client);
+
+    const orgRows = await client.execute(`SELECT id, name FROM orgs ORDER BY id`);
+    expect(orgRows.rows.map((r) => String(r.id))).toEqual(["org_keep1", "org_keep2"]);
+    const childRows = await client.execute(`SELECT id, org_id FROM repos`);
+    expect(childRows.rows).toHaveLength(1);
+    expect(String(childRows.rows[0]?.org_id)).toBe("org_keep1");
+    // Repaired shape is our signature (legacy column dropped, FK restored).
+    const shape = await client.execute(`SELECT sql FROM sqlite_master WHERE type='table' AND name='orgs'`);
+    expect(String(shape.rows[0]?.sql)).toContain("plan TEXT NOT NULL DEFAULT 'free'");
+    // The repaired table still works for app writes.
+    await client.execute(`INSERT INTO orgs (id, owner_account_id, name, created_at) VALUES ('org_new', 9999, 'Fresh', 1)`);
+    client.close();
+  });
+
+  it("foreign non-app tables are left untouched during repair", async () => {
+    const path = `/tmp/reporx-fixer-${Date.now()}-f.db`;
+    const client = freshClient(path);
+    await client.execute(`CREATE TABLE reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      repo_url TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at INTEGER NOT NULL
+    )`);
+    await client.execute(`INSERT INTO reviews (repo_url, status, created_at) VALUES ('https://github.com/x/y', 'pending', 1)`);
+    await ensureSchema(client);
+    const rows = await client.execute(`SELECT count(*) AS c FROM reviews`);
+    expect(Number(rows.rows[0]?.c ?? 0)).toBe(1);
+    const stillThere = await client.execute(`SELECT name FROM sqlite_master WHERE type='table' AND name='reviews'`);
+    expect(stillThere.rows).toHaveLength(1);
+    client.close();
+  });
+
   it("fresh-DB sign-in chain through the REAL limiter (coordinator repro)", async () => {
     const path = `/tmp/reporx-fixer-${Date.now()}-d.db`;
     const client = freshClient(path);
@@ -95,18 +153,24 @@ describe("ensureSchema repairs foreign table shapes (round-2 root cause)", () =>
 
 describe("production parity: ensureStatements.mjs vs drizzle/0000_init.sql", () => {
   function normalize(sql: string): string {
-    return sql
+    const flat = sql
       .replace(/--[^\n]*/g, "")
       .replace(/[`"]/g, "")
       .replace(/\s+/g, " ")
       .trim()
       .toLowerCase();
+    // Clause ORDER differs between sources (drizzle: "default 'x' not null";
+    // ensureStatements: "not null default 'x'") — semantics are identical.
+    // Keep name + type first, sort the constraint tail.
+    const tokens = flat.split(" ");
+    if (tokens.length <= 2) return flat;
+    return [tokens[0], tokens[1], ...tokens.slice(2).sort()].join(" ");
   }
 
-  /** Column set per table from a CREATE TABLE statement. */
+  /** Column set per table from a CREATE TABLE statement. Tolerates drizzle's backticked identifiers. */
   function columnsOf(sql: string): Map<string, Set<string>> {
     const out = new Map<string, Set<string>>();
-    const re = /CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(([\s\S]*?)\n\s*\)/g;
+    const re = /CREATE TABLE (?:IF NOT EXISTS )?[`"']?(\w+)[`"']? \(([\s\S]*?)\n\s*\)/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(sql)) !== null) {
       const table = m[1] ?? "";
@@ -122,19 +186,66 @@ describe("production parity: ensureStatements.mjs vs drizzle/0000_init.sql", () 
     return out;
   }
 
+  /** Index names per table from CREATE [UNIQUE] INDEX statements (both sources). */
+  function indexesOf(sql: string): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>();
+    const re = /CREATE (?:UNIQUE )?INDEX (?:IF NOT EXISTS )?[`"']?(\w+)[`"']? ON [`"']?(\w+)[`"']?/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(sql)) !== null) {
+      const set = out.get(m[2] ?? "") ?? new Set<string>();
+      set.add(m[1] ?? "");
+      out.set(m[2] ?? "", set);
+    }
+    return out;
+  }
+
+  it("BOTH DDL sources are actually parsed (guards against a vacuous parity check)", () => {
+    const drizzleSql = readFileSync(new URL("../../../drizzle/0000_init.sql", import.meta.url), "utf8");
+    const statementsSql = STATEMENTS.filter((s) => s.startsWith("CREATE TABLE")).join("\n\n");
+    expect([...columnsOf(drizzleSql).keys()].sort()).toEqual([
+      "orgs", "rate_limits", "report_jobs", "reports", "repos", "sessions", "subscriptions",
+    ]);
+    expect([...columnsOf(statementsSql).keys()].sort()).toEqual([
+      "orgs", "rate_limits", "report_jobs", "reports", "repos", "sessions", "subscriptions",
+    ]);
+  });
+
   it("every app table has IDENTICAL column definitions in both DDL sources", () => {
     const drizzleSql = readFileSync(new URL("../../../drizzle/0000_init.sql", import.meta.url), "utf8");
     const statementsSql = STATEMENTS.filter((s) => s.startsWith("CREATE TABLE")).join("\n\n");
 
     const a = columnsOf(drizzleSql);
     const b = columnsOf(statementsSql);
+    expect(a.size).toBe(7); // all 7 app tables present in drizzle source
     for (const [table, cols] of a) {
-      if (!b.has(table)) continue; // drizzle emits __new_ shadow tables; compare shared tables
-      const other = b.get(table);
-      if (other === undefined) continue;
+      const other = b.get(table)!;
+      expect(other, `ensureStatements is missing table ${table}`).toBeDefined();
       const onlyA = [...cols].filter((c) => !other.has(c));
       const onlyB = [...other].filter((c) => !cols.has(c));
       expect({ table, onlyA, onlyB }).toEqual({ table, onlyA: [], onlyB: [] });
+    }
+  });
+
+  it("every index name + uniqueness matches across both DDL sources", () => {
+    const drizzleSql = readFileSync(new URL("../../../drizzle/0000_init.sql", import.meta.url), "utf8");
+    const statementsText = STATEMENTS.join("\n");
+    const a = indexesOf(drizzleSql);
+    const b = indexesOf(statementsText);
+    expect(a.size).toBeGreaterThan(0);
+    for (const [table, idx] of a) {
+      const other = b.get(table)!;
+      expect(other, `ensureStatements is missing indexes for ${table}`).toBeDefined();
+      expect({ table, idx: [...idx].sort() }).toEqual({ table, idx: [...other].sort() });
+      // uniqueness flags must match too
+      for (const name of idx) {
+        const uniqA = new RegExp('CREATE UNIQUE INDEX ["\'`]?').source + name;
+        const uniqB = new RegExp('CREATE UNIQUE INDEX IF NOT EXISTS ["\'`]?').source + name;
+        expect({ table, name, uniqA: new RegExp(uniqA).test(drizzleSql) }).toEqual({
+          table,
+          name,
+          uniqA: new RegExp(uniqB).test(statementsText),
+        });
+      }
     }
   });
 

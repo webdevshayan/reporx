@@ -42,6 +42,7 @@ CREATE TABLE `reports` (
 	`health_score` integer NOT NULL,
 	`pdf_url` text,
 	`pdf_token` text,
+	`pdf_status` text DEFAULT 'pending' NOT NULL,
 	`email_status` text DEFAULT 'pending' NOT NULL,
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`repo_id`) REFERENCES `repos`(`id`) ON UPDATE no action ON DELETE cascade
@@ -56,6 +57,7 @@ CREATE TABLE `repos` (
 	`gh_owner` text NOT NULL,
 	`gh_name` text NOT NULL,
 	`default_branch` text DEFAULT 'main' NOT NULL,
+	`is_private` integer DEFAULT 0 NOT NULL,
 	`added_at` integer NOT NULL,
 	`removed_at` integer,
 	FOREIGN KEY (`org_id`) REFERENCES `orgs`(`id`) ON UPDATE no action ON DELETE cascade
