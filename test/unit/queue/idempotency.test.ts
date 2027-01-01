@@ -105,12 +105,10 @@ describe("retry semantics (release-plan M5.3)", () => {
     let currentAttempts = attempts;
     let outcome: "failed" | "dead" = "failed";
     let lastRunAt = 0;
-    let lastAttempts = 0;
     for (let i = attempts; i <= MAX_ATTEMPTS; i++) {
       outcome = await failJob(job!.id, "injected_failure", currentAttempts, NOW);
       const rows = await db.rawSql<{ status: string; run_at: number }>(`SELECT status, run_at FROM report_jobs WHERE id = ?`, [job!.id]);
       lastRunAt = rows[0]?.run_at ?? 0;
-      lastAttempts = currentAttempts;
       if (outcome === "dead") break;
       expect(rows[0]?.status).toBe("failed");
       expect(lastRunAt).toBeGreaterThan(NOW); // backoff scheduled
