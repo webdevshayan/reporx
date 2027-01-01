@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 /** Fetch double that records every Authorization header it was given. */
-function recordingFetch(handler: (href: string, auth: string) => Response): {
+function recordingFetch(handler: (href: string, _auth: string) => Response): {
   impl: typeof fetch;
   auths: string[];
 } {
