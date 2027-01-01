@@ -5,70 +5,126 @@ import { STATEMENTS } from "./ensureStatements.mjs";
  * Idempotent ensureSchema (docs/data-model.md, docs/architecture.md §5.4):
  * runs on every boot and in CI. Mirrors src/db/schema.ts exactly.
  *
- * Second bug fix (fixer round 2): CREATE TABLE IF NOT EXISTS cannot heal a
- * pre-existing table with a FOREIGN shape (e.g. a shared sandbox database
- * where `rate_limits` was created with a composite PRIMARY KEY
- * (key, window_start)). The app's INSERT … ON CONFLICT(key) then fails with
- * "ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint".
- * After the CREATE pass, every app table's shape is verified against its
- * expected signature and mismatched tables are rebuilt in place (data
- * preserved column-wise).
+ * Third hardening pass (security/perf review): the round-2 signature check
+ * (substring probes against sqlite_master.sql) could NOT detect every foreign
+ * shape — a foreign table that merely CONTAINS the probed fragments passes,
+ * and tables with EXTRA columns slip through. The check is now exact: each
+ * app table's live column set (PRAGMA table_info) must equal the column set
+ * of its CREATE TABLE statement in ensureStatements.mjs. Any drift — missing
+ * constraint, missing column, extra column — rebuilds the table in place
+ * (data preserved column-wise, FK enforcement suspended during the swap per
+ * the official SQLite ALTER TABLE recipe, indexes re-created afterwards).
  */
 
-/** Expected shape signatures (substrings of the intended sqlite_master.sql). */
-const TABLE_SIGNATURES: Record<string, string[]> = {
-  orgs: ["id TEXT PRIMARY KEY", "owner_account_id INTEGER NOT NULL", "name TEXT NOT NULL", "created_at INTEGER NOT NULL"],
-  repos: ["id TEXT PRIMARY KEY", "org_id TEXT NOT NULL", "gh_owner TEXT NOT NULL", "gh_name TEXT NOT NULL", "added_at INTEGER NOT NULL"],
-  reports: ["id TEXT PRIMARY KEY", "repo_id TEXT NOT NULL", "period_start TEXT NOT NULL", "checks_json TEXT NOT NULL", "health_score INTEGER NOT NULL"],
-  report_jobs: ["id TEXT PRIMARY KEY", "org_id TEXT NOT NULL", "repo_id TEXT NOT NULL", "period_start TEXT NOT NULL", "kind TEXT NOT NULL", "attempts INTEGER NOT NULL DEFAULT 0"],
-  subscriptions: ["id TEXT PRIMARY KEY", "org_id TEXT NOT NULL", "plan TEXT NOT NULL DEFAULT 'free'"],
-  sessions: ["id TEXT PRIMARY KEY", "account_id INTEGER NOT NULL", "gh_token_encrypted TEXT NOT NULL"],
-  // The exact bug this repair exists for: key must be the sole PRIMARY KEY so
-  // ON CONFLICT(key) has a matching unique constraint.
-  rate_limits: ["key TEXT PRIMARY KEY", "window_start INTEGER NOT NULL", "count INTEGER NOT NULL"],
-};
+/** Expected column names + PRIMARY KEY per table, parsed from the DDL (single source). */
+function expectedShapeOf(table: string): { columns: Set<string>; pk: Set<string> } | null {
+  const createSql = STATEMENTS.find((s) => s.startsWith(`CREATE TABLE IF NOT EXISTS ${table} (`));
+  if (!createSql) return null;
+  const body = createSql.slice(createSql.indexOf("(") + 1, createSql.lastIndexOf(")"));
+  const cols = new Set<string>();
+  const pk = new Set<string>();
+  for (const line of body.split(",")) {
+    const t = line.replace(/--[^\n]*/g, "").trim().toLowerCase();
+    if (!t) continue;
+    if (t.startsWith("foreign key") || t.startsWith("unique") || t.startsWith("constraint")) {
+      continue;
+    }
+    if (t.startsWith("primary key")) {
+      // Table-level PRIMARY KEY (a, b) — parse the parenthesized list.
+      const inner = /\(([^)]+)\)/.exec(t);
+      for (const c of (inner?.[1] ?? "").split(",")) {
+        const name = c.trim().replace(/["`]/g, "");
+        if (name) pk.add(name);
+      }
+      continue;
+    }
+    const tokens = t.split(/\s+/);
+    const name = tokens[0]?.replace(/["`]/g, "");
+    if (name) {
+      cols.add(name);
+      if (t.includes("primary key")) pk.add(name);
+    }
+  }
+  return cols.size > 0 ? { columns: cols, pk } : null;
+}
 
-const APP_TABLES = Object.keys(TABLE_SIGNATURES);
+const APP_TABLES: Array<{ table: string; columns: Set<string>; pk: Set<string> }> = [];
+for (const stmt of STATEMENTS) {
+  const m = /^CREATE TABLE IF NOT EXISTS (\w+) \(/.exec(stmt);
+  if (!m?.[1]) continue;
+  const shape = expectedShapeOf(m[1]);
+  if (shape) APP_TABLES.push({ table: m[1], ...shape });
+}
 
 async function repairMismatchedTables(client: Client): Promise<void> {
   const rows = await client.execute(
-    `SELECT name, sql FROM sqlite_master WHERE type = 'table'`,
+    `SELECT name FROM sqlite_master WHERE type = 'table'`,
   );
-  const present = new Map<string, string>();
+  const present = new Set<string>();
   for (const row of rows.rows) {
-    present.set(String(row.name), String(row.sql ?? ""));
+    present.add(String(row.name));
   }
 
-  for (const table of APP_TABLES) {
-    const existing = present.get(table);
-    if (existing === undefined) continue; // missing → CREATE IF NOT EXISTS covers it
-    const expected = TABLE_SIGNATURES[table] ?? [];
-    const ok = expected.every((sig) => existing.includes(sig));
-    if (ok) continue;
+  for (const { table, columns, pk } of APP_TABLES) {
+    if (!present.has(table)) continue; // missing → CREATE IF NOT EXISTS covers it
+    // EXACT parity: PRAGMA table_info is ground truth (immune to SQL-text
+    // formatting or substring false-positives like "id" ⊂ "stripe_id").
+    // Column set AND primary key composition must both match — a composite-PK
+    // foreign rate_limits has the same column set but a different constraint.
+    const live = await client.execute(`PRAGMA table_info("${table}")`);
+    const liveCols = new Set(live.rows.map((c) => String(c.name)));
+    const livePk = new Set(
+      live.rows.filter((c) => Number((c as Record<string, unknown>).pk) > 0).map((c) => String(c.name)),
+    );
+    const onlyLive = [...liveCols].filter((c) => !columns.has(c));
+    const onlyExpected = [...columns].filter((c) => !liveCols.has(c));
+    const pkMismatch =
+      livePk.size !== pk.size || [...pk].some((c) => !livePk.has(c));
+    if (onlyLive.length === 0 && onlyExpected.length === 0 && !pkMismatch) continue;
 
-    // Rebuild: new table → copy overlapping columns → drop → rename.
+    // Rebuild: new table → copy shared columns → drop → rename → re-index.
     console.error(
-      JSON.stringify({ event: "schema_repair", table, reason: "foreign_or_stale_shape" }),
+      JSON.stringify({
+        event: "schema_repair",
+        table,
+        reason: "foreign_or_stale_shape",
+        extra_columns: onlyLive,
+        missing_columns: onlyExpected,
+        pk_mismatch: pkMismatch,
+      }),
     );
     const createSql = STATEMENTS.find((s) => s.startsWith(`CREATE TABLE IF NOT EXISTS ${table} (`));
     if (!createSql) continue;
     const tmpName = `${table}__reporx_repair`;
     await client.execute(createSql.replace(`IF NOT EXISTS ${table} (`, `${tmpName} (`));
-    const cols = (await client.execute(`PRAGMA table_info(${tmpName})`)).rows.map(
-      (c) => String(c.name),
-    );
-    const shared = cols
-      .filter((c) =>
-        existing.toLowerCase().includes(c.toLowerCase()),
-      )
-      .map((c) => `"${c}"`);
-    if (shared.length > 0) {
-      await client.execute(
-        `INSERT OR IGNORE INTO "${tmpName}" (${shared.join(", ")}) SELECT ${shared.join(", ")} FROM "${table}"`,
+    // The rebuild recipe (SQLite ALTER TABLE docs): FK enforcement must be OFF
+    // while a referenced table is dropped/renamed — child rows would else make
+    // DROP TABLE fail. Best-effort: remote transports may not support PRAGMA.
+    const fkOff = await client
+      .execute("PRAGMA foreign_keys = OFF")
+      .then(() => true)
+      .catch(() => false);
+    try {
+      const tmpCols = new Set(
+        (await client.execute(`PRAGMA table_info("${tmpName}")`)).rows.map((c) => String(c.name)),
       );
+      const shared = [...tmpCols].filter((c) => liveCols.has(c)).map((c) => `"${c}"`);
+      if (shared.length > 0) {
+        await client.execute(
+          `INSERT OR IGNORE INTO "${tmpName}" (${shared.join(", ")}) SELECT ${shared.join(", ")} FROM "${table}"`,
+        );
+      }
+      await client.execute(`DROP TABLE "${table}"`);
+      await client.execute(`ALTER TABLE "${tmpName}" RENAME TO "${table}"`);
+    } finally {
+      if (fkOff) await client.execute("PRAGMA foreign_keys = ON").catch(() => {});
     }
-    await client.execute(`DROP TABLE "${table}"`);
-    await client.execute(`ALTER TABLE "${tmpName}" RENAME TO "${table}"`);
+    // DROP TABLE removed the table's indexes; the CREATE INDEX pass already
+    // ran above (and ensureSchema is memoized per process), so re-create them
+    // here — otherwise the process runs without its query indexes until restart.
+    for (const stmt of STATEMENTS) {
+      if (/^CREATE (?:UNIQUE )?INDEX /.test(stmt)) await client.execute(stmt);
+    }
   }
 }
 
