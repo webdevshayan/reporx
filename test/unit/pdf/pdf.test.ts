@@ -87,9 +87,10 @@ describe("renderReportPdf golden tests", () => {
     const b = (await renderReportPdf(fixtureData())).toString("latin1");
     const normalize = (s: string) =>
       s
-        .replace(/\/CreationDate \(D:\d+\)/g, "/CreationDate (D:0)")
+        // pdfkit 0.21 formats dates with a trailing Z: (D:20270101155000Z)
+        .replace(/\/CreationDate \(D:\d+Z?\)/g, "/CreationDate (D:0)")
         .replace(/\/ID \[<[0-9A-Fa-f]+> <[0-9A-Fa-f]+>\]/g, "/ID [<0> <0>]")
-        .replace(/\/ModDate \(D:\d+\)/g, "/ModDate (D:0)");
+        .replace(/\/ModDate \(D:\d+Z?\)/g, "/ModDate (D:0)");
     expect(normalize(a)).toBe(normalize(b));
   });
 
