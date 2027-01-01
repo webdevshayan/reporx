@@ -55,7 +55,7 @@ function recordingFetch(handler: (href: string, _auth: string) => Response): {
   return { impl, auths };
 }
 
-function gorkFetch(auths: string[]): typeof fetch {
+function gorkFetch(_auths: string[]): typeof fetch {
   return recordingFetch((href, auth) => {
     void auth;
     if (href.endsWith("/repos/acme/gork")) {
