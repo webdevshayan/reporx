@@ -71,7 +71,14 @@ function resolveDatabaseUrl(): string {
   return devFallback;
 }
 
-const parsed = envSchema.safeParse(process.env);
+// Empty-string env values (e.g. GH_TOKEN="" in CI) count as unset — optional
+// keys tolerate them; required-key behavior is enforced at use time.
+const envWithEmptyStripped: Record<string, string | undefined> = {};
+for (const [key, value] of Object.entries(process.env)) {
+  envWithEmptyStripped[key] = typeof value === "string" && value.trim() === "" ? undefined : value;
+}
+
+const parsed = envSchema.safeParse(envWithEmptyStripped);
 if (!parsed.success) {
   const first = parsed.error.issues[0];
   throw new Error(`[env] invalid environment: ${first?.path.join(".")} (${first?.message})`);
