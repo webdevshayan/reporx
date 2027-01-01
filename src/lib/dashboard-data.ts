@@ -27,6 +27,8 @@ export interface DashboardRepo {
     createdAt: number;
   } | null;
   reportCount: number;
+  /** A report job is pending/running for this repo — drive polling refresh. */
+  activeJob: boolean;
 }
 
 export interface DashboardOrg {
@@ -36,6 +38,8 @@ export interface DashboardOrg {
   repoLimit: number;
   repos: DashboardRepo[];
   deadJobs: number;
+  /** Stable failure code of the latest dead job (UI maps to fixed copy). */
+  deadJobError: string | null;
 }
 
 export interface DashboardData {
@@ -53,6 +57,32 @@ export async function countDeadJobsForOrg(orgId: string): Promise<number> {
   });
   return Number(rows.rows[0]?.c ?? 0);
 }
+
+/** Stable failure code of the latest dead job — the UI maps it to fixed copy. */
+export async function latestDeadJobError(orgId: string): Promise<string | null> {
+  const client = getClient();
+  const rows = await client.execute({
+    sql: `SELECT last_error FROM report_jobs
+          WHERE org_id = ? AND status = 'dead' AND last_error IS NOT NULL
+          ORDER BY run_at DESC LIMIT 1`,
+    args: [orgId],
+  });
+  const code = rows.rows[0]?.last_error;
+  return code ? String(code) : null;
+}
+
+/** Fixed UI copy for the stable failure taxonomy (fixer round). */
+export const FAILURE_COPY: Record<string, string> = {
+  github_auth_missing:
+    "No GitHub token is available for this workspace — sign in again to register one.",
+  github_auth_failed:
+    "GitHub rejected the stored token — sign in again to refresh it, then run the report.",
+  repo_not_accessible:
+    "The repository is not accessible with the stored token (missing, renamed, or private).",
+  plan_gate_over_limit:
+    "This workspace exceeds its plan's repository limit — upgrade or remove a repo.",
+  pipeline_error: "The report pipeline hit an unexpected error — it will retry automatically.",
+};
 
 export async function loadDashboardData(viewer: { accountId: number; login: string }): Promise<DashboardData> {
   await ensureDb();
@@ -104,6 +134,13 @@ export async function loadDashboardData(viewer: { accountId: number; login: stri
         .select({ count: sql<number>`count(*)` })
         .from(reports)
         .where(eq(reports.repoId, repo.id));
+      // Latest job status drives the polling-refresh UX (fixer round).
+      const latestJob = await getClient().execute({
+        sql: `SELECT status FROM report_jobs WHERE repo_id = ? ORDER BY created_at DESC LIMIT 1`,
+        args: [repo.id],
+      });
+      const jobStatus = latestJob.rows[0] ? String(latestJob.rows[0].status) : null;
+      const activeJob = jobStatus === "pending" || jobStatus === "running";
       const latest = latestRows[0];
       dashRepos.push({
         id: repo.id,
@@ -124,6 +161,7 @@ export async function loadDashboardData(viewer: { accountId: number; login: stri
             }
           : null,
         reportCount: Number(countRows[0]?.count ?? 0),
+        activeJob,
       });
     }
 
@@ -134,6 +172,7 @@ export async function loadDashboardData(viewer: { accountId: number; login: stri
       repoLimit: PLAN_LIMITS[orgRow.plan],
       repos: dashRepos,
       deadJobs: await countDeadJobsForOrg(orgId),
+      deadJobError: await latestDeadJobError(orgId),
     });
   }
 

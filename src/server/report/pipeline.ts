@@ -25,6 +25,7 @@ import {
 import { getEmailSender, type EmailSender } from "@/server/email";
 import { requireEnv } from "@/lib/env";
 import { PLAN_LIMITS } from "@/server/stripe/adapter";
+import { decryptSecret } from "@/server/auth/crypto";
 import { z } from "zod";
 
 /**
@@ -37,17 +38,60 @@ import { z } from "zod";
  */
 
 export interface PipelineDeps {
-  /** Resolve the GitHub token used for server-side calls (user token preferred). */
+  /**
+   * Test seam: override token resolution entirely. Production never passes
+   * this — the job-scoped resolution below is the real path.
+   */
   githubToken?: () => Promise<string>;
+  /** Drain a specific job id instead of the head of the queue (run-now). */
+  claimJobId?: string;
   llm?: LlmClient;
   sender?: EmailSender;
   fetchImpl?: typeof fetch;
   now?: number;
 }
 
-function defaultGithubToken(): Promise<string> {
-  return Promise.resolve(process.env.GH_TOKEN ?? "");
+/**
+ * Job-scoped GitHub token resolution (docs/security.md §3.1, architecture.md
+ * "session user token preferred, operator GH_TOKEN fallback"):
+ *  1. the org owner's latest unexpired session row → decrypt the stored PAT
+ *     (AES-256-GCM, same key derivation as sign-in);
+ *  2. fall back to the operator GH_TOKEN only when that yields nothing;
+ *  3. empty result → the caller fails the job with `github_auth_missing`.
+ */
+async function resolveJobGithubToken(ownerAccountId: number): Promise<string> {
+  await ensureDb();
+  const rows = await getClient().execute({
+    sql: `SELECT gh_token_encrypted FROM sessions
+          WHERE account_id = ? AND expires_at > ?
+          ORDER BY created_at DESC
+          LIMIT 1`,
+    args: [ownerAccountId, Date.now()],
+  });
+  const encrypted = rows.rows[0]?.gh_token_encrypted;
+  if (encrypted) {
+    try {
+      const token = decryptSecret(String(encrypted));
+      if (token.length > 0) return token;
+    } catch {
+      // Corrupt/undecryptable (e.g. rotated SESSION_SECRET) → fall through;
+      // ids-only log line, never the token material (security.md §2.4).
+      console.error(
+        JSON.stringify({ event: "github_token_decrypt_failed", owner_account_id: ownerAccountId }),
+      );
+    }
+  }
+  return process.env.GH_TOKEN ?? "";
 }
+
+/** Failure taxonomy codes (stable — the dashboard maps them to fixed copy). */
+export type JobFailureCode =
+  | "github_auth_missing"
+  | "github_auth_failed"
+  | "repo_not_accessible"
+  | "plan_gate_over_limit"
+  | "pipeline_error"
+  | "injected_failure";
 
 export interface PipelineResult {
   jobId: string;
@@ -127,7 +171,7 @@ async function defaultLlmClient(): Promise<LlmClient | null> {
 /** One drain invocation = one job (architecture.md §7). */
 export async function runPipelineJob(deps: PipelineDeps = {}): Promise<PipelineResult> {
   const startedAt = deps.now ?? Date.now();
-  const job = await claimNextJob(startedAt);
+  const job = await claimNextJob(startedAt, 600_000, deps.claimJobId);
   if (!job) {
     return { jobId: "", status: "skipped", durationMs: 0 };
   }
@@ -164,9 +208,19 @@ export async function runPipelineJob(deps: PipelineDeps = {}): Promise<PipelineR
     const orgName = String(ctx.org_name);
     const orgPlan = ctx.plan === "org" ? "org" : "free";
     const ownerAccountId = Number(ctx.owner_account_id);
-    const token = deps.githubToken ? await deps.githubToken() : await defaultGithubToken();
+    // Real production path: org owner's stored (encrypted) session PAT first,
+    // operator GH_TOKEN fallback. `deps.githubToken` is a test-only override.
+    const token = deps.githubToken
+      ? await deps.githubToken()
+      : await resolveJobGithubToken(ownerAccountId);
     const github = new RestGitHubClient(token, deps.fetchImpl ?? fetch);
     const now = deps.now ?? Date.now();
+
+    if (token.length === 0) {
+      // No usable credential anywhere — stable taxonomy code, fixed UI copy.
+      await failJob(job.id, "github_auth_missing", job.attempts, Date.now());
+      return finish({ status: "failed", stage: "checks" });
+    }
 
     // Plan gate re-check in the runner (security.md §6.8, defense in depth):
     // a forged job row for an over-plan org is skipped, never run.
@@ -201,7 +255,12 @@ export async function runPipelineJob(deps: PipelineDeps = {}): Promise<PipelineR
     } else {
       const meta = await github.repoMeta(ghOwner, ghName);
       if (!meta.exists) {
-        await failJob(job.id, "repo_not_accessible", job.attempts, Date.now());
+        // 401/403 = credential failure (distinct taxonomy from a missing repo).
+        const failureCode: JobFailureCode =
+          meta.authStatus === "unauthorized" || meta.authStatus === "forbidden"
+            ? "github_auth_failed"
+            : "repo_not_accessible";
+        await failJob(job.id, failureCode, job.attempts, Date.now());
         return finish({ status: "failed", stage: "checks" });
       }
       // Refresh default branch + visibility per run (docs/api.md addRepo note).

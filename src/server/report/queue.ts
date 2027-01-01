@@ -56,21 +56,29 @@ export async function enqueueReportJob(
 /**
  * Claim one due job (pending + run_at due, or stale running past the
  * 10-minute lock window). Optimistic claim guard: only one worker wins.
+ * `preferredJobId` narrows the claim to a specific job (run-now drain);
+ * it still obeys the pending/stale-running eligibility rules.
  */
 export async function claimNextJob(
   now: number = Date.now(),
   staleLockMs: number = 600_000,
+  preferredJobId?: string,
 ): Promise<ClaimedJob | null> {
   await ensureDb();
   const client = getClient();
+  const candidateFilter = preferredJobId ? `AND j.id = ?` : "";
+  const candidateArgs: unknown[] = preferredJobId
+    ? [now, now - staleLockMs, preferredJobId]
+    : [now, now - staleLockMs];
   const candidates = await client.execute({
-    sql: `SELECT id, org_id, repo_id, period_start, kind, stage, attempts
-          FROM report_jobs
-          WHERE (status = 'pending' AND run_at <= ?)
-             OR (status = 'running' AND locked_at IS NOT NULL AND locked_at < ?)
-          ORDER BY run_at ASC
+    sql: `SELECT j.id, j.org_id, j.repo_id, j.period_start, j.kind, j.stage, j.attempts
+          FROM report_jobs j
+          WHERE ((j.status = 'pending' AND j.run_at <= ?)
+             OR (j.status = 'running' AND j.locked_at IS NOT NULL AND j.locked_at < ?))
+          ${candidateFilter}
+          ORDER BY j.run_at ASC
           LIMIT 1`,
-    args: [now, now - staleLockMs],
+    args: candidateArgs as never[],
   });
   const candidate = candidates.rows[0];
   if (!candidate) return null;
@@ -114,7 +122,12 @@ export async function completeJob(jobId: string, _now: number = Date.now()): Pro
   });
 }
 
-/** Failure: attempts++ (already counted at claim), backoff on run_at; dead at 5. */
+/**
+ * Failure: attempts++ (already counted at claim), backoff on run_at; dead at
+ * 5. Emits one structured console.error line (ids + status enums + the
+ * safe error code only — never payloads/secrets, security.md §2.4) so
+ * production failures are observable.
+ */
 export async function failJob(
   jobId: string,
   errorMessage: string,
@@ -133,6 +146,16 @@ export async function failJob(
           WHERE id = ?`,
     args: [status, runAt, safeError, status, jobId],
   });
+  console.error(
+    JSON.stringify({
+      event: "job_failed",
+      job_id: jobId,
+      status,
+      attempts,
+      run_at: runAt,
+      error: safeError,
+    }),
+  );
   return dead ? "dead" : "failed";
 }
 

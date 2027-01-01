@@ -11,7 +11,7 @@ import { rateLimit, RATE_LIMITS, clientIpFromHeaders } from "@/server/ratelimit"
 import { getCurrentSession, createSession, patSigninEnabled, verifyGitHubPat, setSessionCookie, clearSessionCookie, destroySession } from "@/server/auth/session";
 import { headers } from "next/headers";
 import { PLAN_LIMITS } from "@/server/stripe/adapter";
-import { enqueueManualJob } from "@/server/report/pipeline";
+import { enqueueAndDrainNow } from "@/server/report/run-now";
 import { RestGitHubClient } from "@/server/github/client";
 import type { ActionResult, ActionError } from "@/lib/action-types";
 
@@ -270,7 +270,18 @@ export async function runReportNow(_prev: ActionResult | null, formData: FormDat
     return failure({ code: "plan_gate", message: "Workspace exceeds its plan's repo limit." });
   }
 
-  const enqueued = await enqueueManualJob(repo.orgId, repo.repoId);
+  // Enqueue for the in-progress period, then attempt an immediate in-request
+  // drain (≤45 s pipeline wall budget inside the 60 s function budget) so the
+  // dashboard flips to the score without a reload. Deadline/failure leaves the
+  // job queued for the 30-minute heartbeat.
+  const runNow = await enqueueAndDrainNow(repo.orgId, repo.repoId);
   revalidatePath("/dashboard");
-  return { ok: true, data: { enqueued } };
+  return {
+    ok: true,
+    data: {
+      enqueued: runNow.enqueued,
+      drained: runNow.drained,
+      jobStatus: runNow.jobStatus,
+    },
+  };
 }

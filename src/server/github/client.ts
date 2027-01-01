@@ -3,6 +3,7 @@ import { CAPS, parseTar } from "@/server/checks/caps";
 import { gunzipCapped } from "@/server/checks/gunzip";
 import type {
   GitHubClient,
+  RepoAuthStatus,
   RepoMeta,
   TarballData,
   TreeEntry,
@@ -42,12 +43,22 @@ export class RestGitHubClient implements GitHubClient {
   }
 
   async repoMeta(owner: string, name: string): Promise<RepoMeta> {
-    const { data } = await this.api<{
+    const { data, status } = await this.api<{
       default_branch?: string;
       private?: boolean;
     }>(`/repos/${owner}/${name}`);
     if (!data) {
-      return { ghOwner: owner, ghName: name, defaultBranch: "main", isPrivate: false, exists: false };
+      // 401/403 = credential problem (distinct taxonomy from a missing repo).
+      const authStatus: RepoAuthStatus =
+        status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "missing" : "unknown";
+      return {
+        ghOwner: owner,
+        ghName: name,
+        defaultBranch: "main",
+        isPrivate: false,
+        exists: false,
+        authStatus,
+      };
     }
     return {
       ghOwner: owner,
@@ -55,6 +66,7 @@ export class RestGitHubClient implements GitHubClient {
       defaultBranch: data.default_branch ?? "main",
       isPrivate: Boolean(data.private),
       exists: true,
+      authStatus: "ok",
     };
   }
 

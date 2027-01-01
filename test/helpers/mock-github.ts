@@ -34,6 +34,7 @@ export class MockGitHubClient implements GitHubClient {
       defaultBranch: this.fixture.defaultBranch ?? "main",
       isPrivate: this.fixture.isPrivate ?? false,
       exists: true,
+      authStatus: "ok",
     };
   }
 

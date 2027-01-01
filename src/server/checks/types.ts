@@ -75,12 +75,16 @@ export interface SecretFinding {
   count: number;
 }
 
+export type RepoAuthStatus = "ok" | "unauthorized" | "forbidden" | "missing" | "unknown";
+
 export interface RepoMeta {
   ghOwner: string;
   ghName: string;
   defaultBranch: string;
   isPrivate: boolean;
   exists: boolean;
+  /** Why the meta lookup failed, when it did (401 vs 403 vs 404 vs other). */
+  authStatus: RepoAuthStatus;
 }
 
 export interface GitHubClient {
