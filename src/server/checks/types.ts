@@ -1,4 +1,5 @@
 import "server-only";
+import type { CheckStatus, Severity } from "@/lib/checks-enum";
 
 /**
  * Check-engine types (docs/checks.md §1–§2). Every check result carries the
@@ -6,8 +7,7 @@ import "server-only";
  * Record<string,number> — never file contents (schema test asserts this).
  */
 
-export type Severity = "critical" | "high" | "medium" | "low";
-export type CheckStatus = "pass" | "warn" | "fail" | "error" | "skipped";
+export type { Severity, CheckStatus };
 export type CheckId =
   | "dependency_audit"
   | "outdated_deps"

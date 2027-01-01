@@ -15,7 +15,8 @@ const eslintConfig = [
   },
   {
     // RSC boundary enforcement (docs/architecture.md §2): components may
-    // import lib/ but never the server layer (db, checks, auth, actions).
+    // import lib/ and (as the sanctioned mutation path) @/server/actions,
+    // but never the server internals (db, engine, auth, env).
     files: ["src/components/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": [
@@ -23,9 +24,21 @@ const eslintConfig = [
         {
           patterns: [
             {
-              group: ["@/server", "@/server/*", "@/db", "@/db/*"],
+              group: [
+                "@/server/db", "@/server/db/*",
+                "@/server/checks", "@/server/checks/*",
+                "@/server/auth", "@/server/auth/*",
+                "@/server/github", "@/server/github/*",
+                "@/server/llm", "@/server/llm/*",
+                "@/server/pdf", "@/server/pdf/*",
+                "@/server/email", "@/server/email/*",
+                "@/server/report", "@/server/report/*",
+                "@/server/ratelimit",
+                "@/server/stripe", "@/server/stripe/*",
+                "@/db", "@/db/*",
+              ],
               message:
-                "components/ must not import the server layer; data flows through lib/ loaders only.",
+                "components/ must not import server internals; data flows through lib/ loaders, mutations through @/server/actions.",
             },
           ],
         },
