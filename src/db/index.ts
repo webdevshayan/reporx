@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient, type Client } from "@libsql/client";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
-import { DATABASE_URL, DATABASE_AUTH_TOKEN } from "@/lib/env";
+import { DATABASE_URL, DATABASE_AUTH_TOKEN, assertDatabaseConfigured } from "@/lib/env";
 import { ensureSchema } from "./ensureSchema";
 import * as schema from "./schema";
 
@@ -38,6 +38,7 @@ export function getDb(): RepoRxDb {
 export function ensureDb(): Promise<Client> {
   if (!readyPromise) {
     readyPromise = (async () => {
+      assertDatabaseConfigured(); // hard-fail bare production runs at first DB access, never at build
       const c = getClient();
       if (DATABASE_URL.startsWith("file:")) {
         // Ensure the parent directory exists for file paths.

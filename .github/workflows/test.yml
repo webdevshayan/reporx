@@ -29,9 +29,9 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - name: Secrets scan (release-plan M1.5)
+      - name: "Secrets scan (release-plan M1.5)"
         run: npm run scan:secrets
-      - name: Migration smoke (file: DB)
+      - name: "Migration smoke (file: DB)"
         run: npm run db:smoke
       - name: Typecheck
         run: npm run typecheck

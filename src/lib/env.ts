@@ -33,23 +33,25 @@ const envSchema = z.object({
 });
 
 let databaseDegraded = false;
+let databaseConfigError: string | null = null;
 
 function resolveDatabaseUrl(): string {
   const raw = process.env.DATABASE_URL?.trim();
   if (raw && raw.length > 0) {
     if (!DATABASE_URL_SHAPE.test(raw)) {
-      throw new Error(
-        `[env] DATABASE_URL must start with file:, libsql:, or http(s): — refusing to boot`,
-      );
+      // Build-safe: never throw at import time (Next build evaluates route
+      // modules during page-data collection). The bad value fails loudly at
+      // the first real connection via assertDatabaseConfigured().
+      databaseConfigError =
+        "DATABASE_URL must start with file:, libsql:, or http(s):";
+      return raw;
     }
     return raw;
   }
-  // Missing DATABASE_URL: hard-fail a bare production run, degrade honestly
-  // on Vercel (env not wired → /api/health reports degraded:true) and fall
-  // back to a file DB in dev/CI with a startup log line.
-  if (process.env.NODE_ENV === "production" && process.env.VERCEL === undefined) {
-    throw new Error(`[env] DATABASE_URL is required in production (docs/architecture.md §6)`);
-  }
+  // Missing DATABASE_URL: degrade honestly on serverless (env not wired →
+  // /api/health reports degraded:true per the env contract) and fall back to
+  // a file DB in dev/CI with a startup log line. A bare production run
+  // without DATABASE_URL fails loudly at first DB access, not at build.
   if (process.env.VERCEL !== undefined) {
     databaseDegraded = true;
     console.warn(
@@ -57,7 +59,12 @@ function resolveDatabaseUrl(): string {
     );
     return serverlessFallback;
   }
-  databaseDegraded = false;
+  if (process.env.NODE_ENV === "production") {
+    databaseDegraded = true;
+    databaseConfigError = "DATABASE_URL is required in production (docs/architecture.md §6)";
+    console.warn(`[env] ${databaseConfigError} — runtime DB access will fail loudly`);
+    return serverlessFallback;
+  }
   console.warn(
     "[env] DATABASE_URL unset — dev/CI fallback database at file:./data/reporx.db",
   );
@@ -74,6 +81,17 @@ export const DATABASE_URL = resolveDatabaseUrl();
 export const DATABASE_AUTH_TOKEN = process.env.DATABASE_AUTH_TOKEN;
 /** True when the DB is the serverless temp-file fallback (not durable). */
 export const DATABASE_DEGRADED = (): boolean => databaseDegraded;
+
+/**
+ * Hard-fail gate for the first REAL database access (never at build/import):
+ * a bare production run without DATABASE_URL (or with a malformed one) fails
+ * loudly here instead of breaking `next build`.
+ */
+export function assertDatabaseConfigured(): void {
+  if (databaseConfigError !== null) {
+    throw new Error(`[env] ${databaseConfigError}`);
+  }
+}
 
 export const HAS_BLOB_TOKEN = (): boolean =>
   Boolean(process.env.BLOB_READ_WRITE_TOKEN);
