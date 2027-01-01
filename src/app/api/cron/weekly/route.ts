@@ -24,7 +24,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!verifyCronSecret(secret, provided)) {
     // Failures rate-limited per IP (security.md §6.7).
     const ip = clientIpFromHeaders(request.headers);
-    await rateLimit(`cronfail:${ip}`, RATE_LIMITS.cronfail.limit, RATE_LIMITS.cronfail.windowMs);
+    const verdict = await rateLimit(`cronfail:${ip}`, RATE_LIMITS.cronfail.limit, RATE_LIMITS.cronfail.windowMs);
+    if (!verdict.allowed) return Response.json({ error: "too_many_requests" }, { status: 429 });
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
