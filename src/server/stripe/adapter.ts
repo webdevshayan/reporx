@@ -1,4 +1,5 @@
 import "server-only";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
  * StripeAdapter contract (docs/architecture.md §9): honest NotConfigured
@@ -101,4 +102,33 @@ export class NotConfiguredStripeAdapter implements StripeAdapter {
 
 export function getStripeAdapter(): StripeAdapter {
   return new NotConfiguredStripeAdapter();
+}
+
+/**
+ * Stripe-style webhook signature verification (security.md §6.6):
+ * signature = HMAC-SHA256(secret, `${timestamp}.${payload}`), header format
+ * `t=<ts>,v1=<hex>`. Replay window: |now − t| ≤ 5 min. Timing-safe compare.
+ */
+export function verifyStripeSignature(
+  payload: string,
+  signatureHeader: string,
+  secret: string,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!secret || !signatureHeader) return false;
+  const parts = Object.fromEntries(
+    signatureHeader.split(",").map((kv) => kv.split("=") as [string, string]),
+  );
+  const timestamp = parts["t"];
+  const provided = parts["v1"];
+  if (!timestamp || !provided) return false;
+  const ts = Number(timestamp);
+  if (!Number.isFinite(ts)) return false;
+  const REPLAY_TOLERANCE_MS = 5 * 60_000;
+  if (Math.abs(nowMs - ts) > REPLAY_TOLERANCE_MS) return false;
+  const expected = createHmac("sha256", secret).update(`${timestamp}.${payload}`).digest("hex");
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(provided, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
 }

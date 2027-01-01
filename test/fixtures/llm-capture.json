@@ -1,0 +1,201 @@
+{
+  "captured_at": "2027-01-01T13:56:50.686Z",
+  "model": "meta-llama/llama-3.3-70b-instruct",
+  "base_url": "https://openrouter.ai/api/v1",
+  "payload": {
+    "engine_version": "1",
+    "repo": {
+      "name": "acme/widgets",
+      "is_private": false
+    },
+    "period": {
+      "start": "2026-12-21",
+      "end": "2026-12-27"
+    },
+    "health_score": 74,
+    "checks": [
+      {
+        "check_id": "dependency_audit",
+        "status": "fail",
+        "score": 65,
+        "metrics": {
+          "ecosystem": "npm",
+          "advisories": {
+            "critical": 1,
+            "high": 1,
+            "moderate": 0,
+            "low": 0
+          },
+          "fix_available": 2,
+          "source": "bundled"
+        },
+        "issues": [
+          {
+            "severity": "critical",
+            "code": "ADVISORY",
+            "subject": "minimist@1.2.2",
+            "message": "Known advisory affects installed version. Fixed in 1.2.3."
+          },
+          {
+            "severity": "high",
+            "code": "ADVISORY",
+            "subject": "lodash@4.17.20",
+            "message": "Known advisory affects installed version. Fixed in 4.17.21."
+          }
+        ]
+      },
+      {
+        "check_id": "outdated_deps",
+        "status": "warn",
+        "score": 90,
+        "metrics": {
+          "total_direct": 14,
+          "outdated_major": 1,
+          "outdated_minor": 3,
+          "outdated_patch": 2,
+          "oldest_resolved_age_days": 210
+        },
+        "issues": [
+          {
+            "severity": "medium",
+            "code": "DEPS_MAJORS_AHEAD",
+            "subject": "typescript",
+            "message": "1 dependencies are a major version behind."
+          }
+        ]
+      },
+      {
+        "check_id": "todo_fixme",
+        "status": "pass",
+        "score": 100,
+        "metrics": {
+          "total": 12,
+          "by_marker": {
+            "TODO": 9,
+            "FIXME": 2,
+            "HACK": 1,
+            "XXX": 0
+          },
+          "files_with_hits": 5
+        },
+        "issues": []
+      },
+      {
+        "check_id": "test_signals",
+        "status": "pass",
+        "score": 100,
+        "metrics": {
+          "test_files": 23,
+          "runners": "vitest",
+          "coverage_configured": true
+        },
+        "issues": []
+      },
+      {
+        "check_id": "license_validity",
+        "status": "pass",
+        "score": 100,
+        "metrics": {
+          "file": "LICENSE",
+          "spdx": "MIT",
+          "detected_via": "spdx"
+        },
+        "issues": []
+      },
+      {
+        "check_id": "commit_freshness",
+        "status": "pass",
+        "score": 100,
+        "metrics": {
+          "last_commit_days": 2
+        },
+        "issues": []
+      },
+      {
+        "check_id": "secret_scan",
+        "status": "pass",
+        "score": 100,
+        "metrics": {
+          "findings": 0,
+          "by_rule": {},
+          "files_scanned": 142
+        },
+        "issues": []
+      },
+      {
+        "check_id": "large_files",
+        "status": "warn",
+        "score": 95,
+        "metrics": {
+          "count": 1,
+          "largest_bytes": 856064
+        },
+        "issues": [
+          {
+            "severity": "low",
+            "code": "LARGE_FILE",
+            "subject": "assets/logo.png",
+            "message": "File is 836 KB — exceeds the 500 KB hygiene threshold."
+          }
+        ]
+      },
+      {
+        "check_id": "dependency_count",
+        "status": "pass",
+        "score": 100,
+        "metrics": {
+          "direct": 14,
+          "dev_direct": 9,
+          "transitive": 312,
+          "lockfile_type": "package-lock"
+        },
+        "issues": []
+      }
+    ]
+  },
+  "response_content": "{\"summary_md\": \"## Repo Health Summary for acme/widgets\\nThe repository has a health score of **74**. There are several issues that need attention, including dependency advisories and outdated dependencies.\\n- Dependency audit: **2 advisories** found, including 1 critical and 1 high severity issue\\n- Outdated dependencies: **6 dependencies** are outdated, including 1 major, 3 minor, and 2 patch versions behind\\n- Large files: **1 file** exceeds the 500 KB hygiene threshold\", \"top_issues\": [{\"title\": \"Critical Dependency Advisory\", \"detail\": \"Minimist@1.2.2 has a known advisory. Fixed in 1.2.3.\", \"severity\": \"critical\", \"check_id\": \"dependency_audit\"}, {\"title\": \"High Dependency Advisory\", \"detail\": \"Lodash@4.17.20 has a known advisory. Fixed in 4.17.21.\", \"severity\": \"high\", \"check_id\": \"dependency_audit\"}, {\"title\": \"Outdated Dependencies\", \"detail\": \"6 dependencies are outdated, including 1 major, 3 minor, and 2 patch versions behind\", \"severity\": \"medium\", \"check_id\": \"outdated_deps\"}, {\"title\": \"Large File\", \"detail\": \"assets/logo.png is 836 KB, exceeding the 500 KB hygiene threshold\", \"severity\": \"low\", \"check_id\": \"large_files\"}], \"top_wins\": [{\"title\": \"Clean License\", \"detail\": \"The repository has a valid MIT license\"}, {\"title\": \"No Secret Findings\", \"detail\": \"No secret findings were detected in the repository\"}, {\"title\": \"Recent Commits\", \"detail\": \"The last commit was made 2 days ago\"}]}",
+  "validated_summary": {
+    "summary_md": "## Repo Health Summary for acme/widgets\nThe repository has a health score of **74**. There are several issues that need attention, including dependency advisories and outdated dependencies.\n- Dependency audit: **2 advisories** found, including 1 critical and 1 high severity issue\n- Outdated dependencies: **6 dependencies** are outdated, including 1 major, 3 minor, and 2 patch versions behind\n- Large files: **1 file** exceeds the 500 KB hygiene threshold",
+    "top_issues": [
+      {
+        "title": "Critical Dependency Advisory",
+        "detail": "Minimist@1.2.2 has a known advisory. Fixed in 1.2.3.",
+        "severity": "critical",
+        "check_id": "dependency_audit"
+      },
+      {
+        "title": "High Dependency Advisory",
+        "detail": "Lodash@4.17.20 has a known advisory. Fixed in 4.17.21.",
+        "severity": "high",
+        "check_id": "dependency_audit"
+      },
+      {
+        "title": "Outdated Dependencies",
+        "detail": "6 dependencies are outdated, including 1 major, 3 minor, and 2 patch versions behind",
+        "severity": "medium",
+        "check_id": "outdated_deps"
+      },
+      {
+        "title": "Large File",
+        "detail": "assets/logo.png is 836 KB, exceeding the 500 KB hygiene threshold",
+        "severity": "low",
+        "check_id": "large_files"
+      }
+    ],
+    "top_wins": [
+      {
+        "title": "Clean License",
+        "detail": "The repository has a valid MIT license"
+      },
+      {
+        "title": "No Secret Findings",
+        "detail": "No secret findings were detected in the repository"
+      },
+      {
+        "title": "Recent Commits",
+        "detail": "The last commit was made 2 days ago"
+      }
+    ]
+  },
+  "calls_used": 1
+}

@@ -24,6 +24,7 @@ import {
 } from "./queue";
 import { getEmailSender, type EmailSender } from "@/server/email";
 import { requireEnv } from "@/lib/env";
+import { PLAN_LIMITS } from "@/server/stripe/adapter";
 import { z } from "zod";
 
 /**
@@ -159,12 +160,31 @@ export async function runPipelineJob(deps: PipelineDeps = {}): Promise<PipelineR
 
     const ghOwner = String(ctx.gh_owner);
     const ghName = String(ctx.gh_name);
+    const orgId = String(ctx.org_id);
     const orgName = String(ctx.org_name);
     const orgPlan = ctx.plan === "org" ? "org" : "free";
     const ownerAccountId = Number(ctx.owner_account_id);
     const token = deps.githubToken ? await deps.githubToken() : await defaultGithubToken();
     const github = new RestGitHubClient(token, deps.fetchImpl ?? fetch);
     const now = deps.now ?? Date.now();
+
+    // Plan gate re-check in the runner (security.md §6.8, defense in depth):
+    // a forged job row for an over-plan org is skipped, never run.
+    const planRows = await client.execute({
+      sql: `SELECT
+              (SELECT plan FROM subscriptions WHERE org_id = ? LIMIT 1) AS plan,
+              (SELECT count(*) FROM repos WHERE org_id = ? AND removed_at IS NULL) AS repo_count`,
+      args: [orgId, orgId],
+    });
+    const effectivePlan = (planRows.rows[0]?.plan as string | undefined) ?? "free";
+    const repoCount = Number(planRows.rows[0]?.repo_count ?? 0);
+    if (repoCount > PLAN_LIMITS[effectivePlan === "org" ? "org" : "free"]) {
+      await client.execute({
+        sql: `UPDATE report_jobs SET status = 'dead', last_error = 'plan_gate_over_limit', locked_at = NULL WHERE id = ?`,
+        args: [job.id],
+      });
+      return finish({ status: "skipped", stage: "checks" });
+    }
 
     // Period from the job row: weekly jobs target completed periods, manual
     // jobs target the in-progress week. period_start is always a Monday.
