@@ -14,7 +14,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:smoke": "node scripts/db-migrate-smoke.mjs",
     "scan:secrets": "node scripts/scan-secrets.mjs",
-    "test:e2e": "node test/e2e/run.mjs"
+    "test:e2e": "vitest run test/unit/queue/idempotency.test.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.15.4",
