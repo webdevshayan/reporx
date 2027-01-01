@@ -1,13 +1,12 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { createTestDb, seedOrg, seedRepo, hexId } from "../../helpers/testdb";
 import type { TestDb } from "../../helpers/testdb";
-import { loadReportData, buildReportData, loadTrend } from "@/lib/report-data";
+import { loadReportData, loadTrend } from "@/lib/report-data";
 import { rateLimit, RATE_LIMITS } from "@/server/ratelimit";
 import { PLAN_LIMITS } from "@/server/stripe/adapter";
 import { enqueueManualJob, completedPeriod } from "@/server/report/pipeline";
-import { enqueueReportJob, claimNextJob } from "@/server/report/queue";
+import { enqueueReportJob } from "@/server/report/queue";
 import { eq } from "drizzle-orm";
-import { getClient } from "@/db";
 
 /**
  * Cross-org (IDOR) threat model — scenarios 1, 2, 3, 5, 8, 9 covered at this
@@ -189,7 +188,7 @@ describe("scenario 8 — plan gating bypass", () => {
 describe("scenario 9 — rate-limit bypass via queue flood", () => {
   it("6th runReportNow in an hour → rate-limited action error", async () => {
     const key = `runReportNow:${orgA}`;
-    let now = Date.UTC(2027, 0, 3, 0, 0, 0);
+    const now = Date.UTC(2027, 0, 3, 0, 0, 0);
     for (let i = 0; i < RATE_LIMITS.runReportNow.limit; i++) {
       expect((await rateLimit(key, RATE_LIMITS.runReportNow.limit, RATE_LIMITS.runReportNow.windowMs, now)).allowed).toBe(true);
     }

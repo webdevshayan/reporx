@@ -102,7 +102,7 @@ describe("cookie header contract (security.md §6.10)", () => {
 describe("rate limits (security.md §7)", () => {
   it("fires the 429-equivalent after the documented threshold and resets after the window", async () => {
     const key = `runReportNow:test-org-rl`;
-    let now = Date.UTC(2026, 11, 28, 6, 0, 0);
+    const now = Date.UTC(2026, 11, 28, 6, 0, 0);
     const { limit, windowMs } = RATE_LIMITS.runReportNow;
     for (let i = 0; i < limit; i++) {
       const result = await rateLimit(key, limit, windowMs, now);
@@ -120,7 +120,7 @@ describe("rate limits (security.md §7)", () => {
 
   it("enforces signin:5/15min", async () => {
     const key = "signin:1.2.3.4";
-    let now = Date.UTC(2027, 0, 1, 0, 0, 0);
+    const now = Date.UTC(2027, 0, 1, 0, 0, 0);
     for (let i = 0; i < RATE_LIMITS.signin.limit; i++) {
       expect((await rateLimit(key, RATE_LIMITS.signin.limit, RATE_LIMITS.signin.windowMs, now)).allowed).toBe(true);
     }
