@@ -23,6 +23,9 @@ export const repos = sqliteTable("repos", {
   ghOwner: text("gh_owner").notNull(),
   ghName: text("gh_name").notNull(),
   defaultBranch: text("default_branch").notNull().default("main"),
+  // Visibility captured from GitHub at add time and refreshed each run
+  // (security.md §5 keys PII policy off repo.is_private).
+  isPrivate: integer("is_private").notNull().default(0),
   addedAt: integer("added_at").notNull(),
   removedAt: integer("removed_at"),
 }, (t) => [
@@ -42,6 +45,11 @@ export const reports = sqliteTable("reports", {
   healthScore: integer("health_score").notNull(),
   pdfUrl: text("pdf_url"),
   pdfToken: text("pdf_token"),
+  // pdf.md §7: the row carries pdf_status so the dashboard can show
+  // "PDF pending" vs the honest "skipped" (Blob token absent).
+  pdfStatus: text("pdf_status", { enum: ["pending", "stored", "skipped", "failed"] })
+    .notNull()
+    .default("pending"),
   emailStatus: text("email_status", {
     enum: ["pending", "sent", "dry-run", "failed", "skipped"],
   }).notNull().default("pending"),

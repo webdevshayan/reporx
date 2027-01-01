@@ -20,6 +20,7 @@ export const STATEMENTS = [
     gh_owner TEXT NOT NULL,
     gh_name TEXT NOT NULL,
     default_branch TEXT NOT NULL DEFAULT 'main',
+    is_private INTEGER NOT NULL DEFAULT 0,
     added_at INTEGER NOT NULL,
     removed_at INTEGER,
     FOREIGN KEY (org_id) REFERENCES orgs(id) ON DELETE CASCADE
@@ -36,6 +37,7 @@ export const STATEMENTS = [
     health_score INTEGER NOT NULL,
     pdf_url TEXT,
     pdf_token TEXT,
+    pdf_status TEXT NOT NULL DEFAULT 'pending',
     email_status TEXT NOT NULL DEFAULT 'pending',
     created_at INTEGER NOT NULL,
     FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE
