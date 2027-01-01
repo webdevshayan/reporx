@@ -58,8 +58,9 @@ export interface PipelineDeps {
  *     (AES-256-GCM, same key derivation as sign-in);
  *  2. fall back to the operator GH_TOKEN only when that yields nothing;
  *  3. empty result → the caller fails the job with `github_auth_missing`.
+ * Exported for the security attack-matrix tests (tampered-ciphertext path).
  */
-async function resolveJobGithubToken(ownerAccountId: number): Promise<string> {
+export async function resolveJobGithubToken(ownerAccountId: number): Promise<string> {
   await ensureDb();
   const rows = await getClient().execute({
     sql: `SELECT gh_token_encrypted FROM sessions

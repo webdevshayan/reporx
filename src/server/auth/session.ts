@@ -84,11 +84,23 @@ export async function getSessionById(sessionId: string, now: number = Date.now()
   const row = rows[0];
   if (!row) return null;
   if (row.expiresAt <= now) return null;
+  let ghToken: string;
+  try {
+    ghToken = decryptSecret(row.ghTokenEncrypted);
+  } catch {
+    // Tampered/corrupt ciphertext (or a rotated SESSION_SECRET) must NOT turn
+    // every authenticated route into a 500 — the session is simply invalid and
+    // the user re-signs in. Ids-only log line, never token material (security.md §2.4).
+    console.error(
+      JSON.stringify({ event: "session_token_decrypt_failed", account_id: row.accountId }),
+    );
+    return null;
+  }
   return {
     sessionId: row.id,
     accountId: row.accountId,
     login: row.login,
-    ghToken: decryptSecret(row.ghTokenEncrypted),
+    ghToken,
   };
 }
 
