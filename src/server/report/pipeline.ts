@@ -454,15 +454,33 @@ export async function runPipelineJob(deps: PipelineDeps = {}): Promise<PipelineR
     let emailPending = true; // email only when a row ends up pending/failed
 
     const existingRow = await client.execute({
-      sql: `SELECT id, email_status FROM reports WHERE repo_id = ? AND period_start = ? LIMIT 1`,
+      sql: `SELECT id, email_status, pdf_status, pdf_url FROM reports WHERE repo_id = ? AND period_start = ? LIMIT 1`,
       args: [job.repoId, period.start],
     });
     const existing = existingRow.rows[0];
 
     if (existing) {
       // Crash-resume (or a concurrent winner): the row already exists. Its
-      // id and PDF win; email proceeds only under the email_status guard.
+      // id wins; email proceeds only under the email_status guard.
       finalReportId = String(existing.id);
+      // PDF repair (fixer round 3): when the stored row's PDF failed or is
+      // missing and THIS run produced a stored one, upgrade the row instead
+      // of discarding the fresh upload — Run now becomes a real repair path.
+      const rowPdfStatus = String(existing.pdf_status);
+      const rowPdfUrl = existing.pdf_url === null ? null : String(existing.pdf_url);
+      if (pdfStatus === "stored" && pdfUrl !== null && (rowPdfUrl === null || rowPdfStatus === "failed")) {
+        await client.execute({
+          sql: `UPDATE reports SET pdf_url = ?, pdf_token = ?, pdf_status = 'stored' WHERE id = ?`,
+          args: [pdfUrl, pdfToken, finalReportId],
+        });
+        console.log(
+          JSON.stringify({
+            event: "pdf_repaired",
+            report_id: finalReportId,
+            previous_status: rowPdfStatus,
+          }),
+        );
+      }
       const rowEmailStatus = String(existing.email_status);
       if (rowEmailStatus === "pending" || rowEmailStatus === "failed") {
         emailPending = true;

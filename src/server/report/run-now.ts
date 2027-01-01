@@ -48,9 +48,11 @@ export async function enqueueAndDrainNow(
   const { inProgressPeriod } = await import("@/lib/period");
   const periodStart = inProgressPeriod(now).start;
   const rows = await getClient().execute({
-    sql: `SELECT id, status FROM report_jobs
-          WHERE repo_id = ? AND period_start = ? AND kind = 'manual'
-          ORDER BY created_at DESC LIMIT 1`,
+    sql: `SELECT j.id, j.status, r.pdf_status, r.pdf_url
+          FROM report_jobs j
+          LEFT JOIN reports r ON r.repo_id = j.repo_id AND r.period_start = j.period_start
+          WHERE j.repo_id = ? AND j.period_start = ? AND j.kind = 'manual'
+          ORDER BY j.created_at DESC LIMIT 1`,
     args: [repoId, periodStart],
   });
   const jobRow = rows.rows[0];
@@ -60,14 +62,27 @@ export async function enqueueAndDrainNow(
   const jobId = String(jobRow.id);
   const existingStatus = String(jobRow.status);
 
-  if (existingStatus === "done") {
-    // Report already exists for this period — nothing to drain.
-    return { enqueued, drained: false, jobId, jobStatus: "done" };
-  }
   if (existingStatus === "running") {
     // Already in flight (this or another invocation). The stale-lock window
     // covers crashed runners; do not double-drain.
     return { enqueued, drained: false, jobId, jobStatus: "running" };
+  }
+  if (existingStatus === "done") {
+    // Report exists — BUT a done job whose report lacks a stored PDF (failed
+    // PDF stage in an earlier run) is a legitimate repair target: reset and
+    // re-drain so the pipeline upgrades the row's PDF fields.
+    const rowPdfStatus = jobRow.pdf_status === null ? null : String(jobRow.pdf_status);
+    const rowPdfUrl = jobRow.pdf_url === null ? null : String(jobRow.pdf_url);
+    const pdfMissingOrFailed = rowPdfUrl === null || rowPdfStatus === "failed";
+    if (!pdfMissingOrFailed) {
+      return { enqueued, drained: false, jobId, jobStatus: "done" };
+    }
+    await getClient().execute({
+      sql: `UPDATE report_jobs
+            SET status = 'pending', run_at = ?, attempts = 0, last_error = NULL, stage = NULL, locked_at = NULL
+            WHERE id = ?`,
+      args: [now, jobId],
+    });
   }
 
   // failed | dead | pending(with future run_at): reset to a claimable state.

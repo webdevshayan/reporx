@@ -4,6 +4,7 @@ import type { TestDb } from "../../helpers/testdb";
 import { createSession } from "@/server/auth/session";
 import { enqueueReportJob } from "@/server/report/queue";
 import { runPipelineJob } from "@/server/report/pipeline";
+import { enqueueAndDrainNow } from "@/server/report/run-now";
 import { completedPeriod } from "@/lib/period";
 import { buildTarGz } from "../../helpers/tar-fixture";
 
@@ -253,5 +254,58 @@ describe("DryRun email_status contract (docs/api.md §5)", () => {
     expect(result.status).toBe("done");
     const rows = await db.rawSql<{ email_status: string }>(`SELECT email_status FROM reports WHERE repo_id = ?`, [repoId]);
     expect(rows[0]?.email_status).toBe("skipped");
+  }, 30_000);
+});
+
+describe("PDF repair on re-run (fixer round 3)", () => {
+  it("upgrades a stored row's failed PDF when Run now re-drains the done job", async () => {
+    const orgId = await seedOrg(db, { name: "RepairOrg", ownerAccountId: 9801 });
+    const repoId = await seedRepo(db, orgId, { ghOwner: "webdevshayan", ghName: "gork", addedAt: Date.UTC(2026, 11, 1) });
+    await createSession({ id: 9801, login: "qa" }, USER_PAT, NOW - 60_000);
+
+    // Seed the exact production state: report row with a FAILED PDF + done
+    // job for the IN-PROGRESS period (what Run now targets).
+    const inProgress = (await import("@/lib/period")).inProgressPeriod(NOW);
+    const newReportId = `rpt_${Math.random().toString(16).slice(2, 18).padEnd(16, "0")}`;
+    await db.rawSql(
+      `INSERT INTO reports (id, repo_id, period_start, period_end, checks_json, summary_md, top_issues_json, top_wins_json, health_score, pdf_status, email_status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, '[]', '[]', 90, 'failed', 'dry-run', ?)`,
+      [newReportId, repoId, inProgress.start, inProgress.end, "{}", "summary", Date.now()],
+    );
+    await enqueueReportJob(orgId, repoId, inProgress.start, "manual", NOW - 1000);
+    await db.rawSql(`UPDATE report_jobs SET status = 'done' WHERE repo_id = ?`, [repoId]);
+
+    // Mock the Blob API at the client's real endpoint; accept the upload.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      if (href.includes("vercel.com/api/blob")) {
+        const pathname = decodeURIComponent(href.split("blob")[1] ?? "/x.pdf").replace(/^\//, "");
+        return new Response(
+          JSON.stringify({
+            url: `https://store_fake000000000000.public.blob.vercel-storage.com/${pathname}`,
+            pathname,
+            contentType: "application/pdf",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return (await realFetch(url as string, init)) as Response;
+    }) as typeof fetch;
+    process.env.BLOB_READ_WRITE_TOKEN = ["vercel_blob_rw_", "store_fake000000000000", "deadbeef"].join("_");
+    delete process.env.BLOB_STORE_ID;
+    try {
+      const result = await enqueueAndDrainNow(orgId, repoId, { now: NOW, fetchImpl: happyFetch() });
+      expect(result.drained).toBe(true); // done job re-drained for the PDF repair
+      const rows = await db.rawSql<{ pdf_status: string; pdf_url: string | null }>(
+        `SELECT pdf_status, pdf_url FROM reports WHERE repo_id = ?`,
+        [repoId],
+      );
+      expect(rows[0]?.pdf_status).toBe("stored");
+      expect(rows[0]?.pdf_url).toContain("blob.vercel-storage.com");
+    } finally {
+      delete process.env.BLOB_READ_WRITE_TOKEN;
+      globalThis.fetch = realFetch;
+    }
   }, 30_000);
 });
