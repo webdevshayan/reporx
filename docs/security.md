@@ -1,6 +1,6 @@
 # RepoRx — Security Specification
 
-Status: Specification (v1, 2027-01-01). Threat model, auth design, LLM payload hygiene, PII rules, cross-org (IDOR) scenarios with mitigations, rate limits, and redaction rules. Each numbered scenario maps to a named test in `src/__tests__/security/`.
+Status: Specification (v1, 2027-01-01). Threat model, auth design, LLM payload hygiene, PII rules, cross-org (IDOR) scenarios with mitigations, rate limits, and redaction rules. Each numbered scenario maps to a named test in `test/unit/security/`; the adversarial consolidation verdicts live in [`docs/security-review.md`](security-review.md).
 
 ## 1. Assets and trust boundaries
 
