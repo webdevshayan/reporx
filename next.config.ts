@@ -3,7 +3,9 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // @react-pdf/renderer must run in the Node runtime outside the bundler
   // graph (docs/pdf.md §3): rendering is CPU-only, no network, no fonts.
-  serverExternalPackages: ["@react-pdf/renderer"],
+  // pdfkit + fontkit are externalized alongside it so their AFM/ICC data
+  // files are traced into the serverless bundle (fixer round 3).
+  serverExternalPackages: ["@react-pdf/renderer", "pdfkit", "@react-pdf/font", "fontkit"],
   async headers() {
     // Repo-wide security headers (docs/security.md §6.10). CSP allows inline
     // scripts/styles because Next hydrates via inline bootstrap tags;

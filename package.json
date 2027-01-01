@@ -22,6 +22,7 @@
     "@vercel/blob": "^3.0.1",
     "drizzle-orm": "^0.44.5",
     "next": "^15.5.4",
+    "pdfkit": "^0.21.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "server-only": "^0.0.1",
