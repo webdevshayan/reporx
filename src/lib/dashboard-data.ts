@@ -1,5 +1,5 @@
 import "server-only";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import { ensureDb, getDb, getClient } from "@/db";
 import { orgs, reports, repos, subscriptions } from "@/db/schema";
 import { PLAN_LIMITS } from "@/server/stripe/adapter";
@@ -98,27 +98,43 @@ export async function loadDashboardData(viewer: { accountId: number; login: stri
     .where(eq(orgs.ownerAccountId, viewer.accountId))
     .orderBy(orgs.createdAt);
 
+  // ── Batched reads (perf review fix): the previous implementation issued
+  // 2 queries per org + 3 queries per repo; with an Org plan (25 repos) that
+  // was 77 round-trips against a remote Turso. Everything below is a flat
+  // 6 queries regardless of repo count.
+  const orgIds = orgRows.map((o) => o.id);
   const result: DashboardOrg[] = [];
-  for (const orgRow of orgRows) {
-    const orgId = orgRow.id;
+
+  if (orgIds.length > 0) {
+    const orgPlaceholders = orgIds.map(() => "?").join(", ");
+    const orgIdArgs = orgIds as never[];
+
     const repoRows = await db
       .select({
         id: repos.id,
+        orgId: repos.orgId,
         ghOwner: repos.ghOwner,
         ghName: repos.ghName,
         defaultBranch: repos.defaultBranch,
         isPrivate: repos.isPrivate,
         removedAt: repos.removedAt,
+        addedAt: repos.addedAt,
       })
       .from(repos)
-      .where(eq(repos.orgId, orgId))
+      .where(inArray(repos.orgId, orgIds))
       .orderBy(repos.addedAt);
+    const repoIds = repoRows.map((r) => r.id);
+    const repoPlaceholders = repoIds.map(() => "?").join(", ");
+    const repoIdArgs = repoIds as never[];
 
-    const dashRepos: DashboardRepo[] = [];
-    for (const repo of repoRows) {
-      const latestRows = await db
+    // Latest report row per repo: one ordered scan, first hit wins in JS.
+    const latestByRepo = new Map<string, { id: string; periodStart: string; periodEnd: string; healthScore: number; pdfStatus: "pending" | "stored" | "skipped" | "failed"; emailStatus: string; createdAt: number }>();
+    const countByRepo = new Map<string, number>();
+    if (repoIds.length > 0) {
+      const allReports = await db
         .select({
           id: reports.id,
+          repoId: reports.repoId,
           periodStart: reports.periodStart,
           periodEnd: reports.periodEnd,
           healthScore: reports.healthScore,
@@ -127,53 +143,98 @@ export async function loadDashboardData(viewer: { accountId: number; login: stri
           createdAt: reports.createdAt,
         })
         .from(reports)
-        .where(eq(reports.repoId, repo.id))
-        .orderBy(desc(reports.createdAt))
-        .limit(1);
-      const countRows = await db
-        .select({ count: sql<number>`count(*)` })
-        .from(reports)
-        .where(eq(reports.repoId, repo.id));
-      // Latest job status drives the polling-refresh UX (fixer round).
-      const latestJob = await getClient().execute({
-        sql: `SELECT status FROM report_jobs WHERE repo_id = ? ORDER BY created_at DESC LIMIT 1`,
-        args: [repo.id],
-      });
-      const jobStatus = latestJob.rows[0] ? String(latestJob.rows[0].status) : null;
-      const activeJob = jobStatus === "pending" || jobStatus === "running";
-      const latest = latestRows[0];
-      dashRepos.push({
-        id: repo.id,
-        ghOwner: repo.ghOwner,
-        ghName: repo.ghName,
-        defaultBranch: repo.defaultBranch,
-        isPrivate: repo.isPrivate === 1,
-        removed: repo.removedAt !== null,
-        latestReport: latest
-          ? {
-              id: latest.id,
-              periodStart: latest.periodStart,
-              periodEnd: latest.periodEnd,
-              healthScore: latest.healthScore,
-              pdfStatus: latest.pdfStatus,
-              emailStatus: latest.emailStatus,
-              createdAt: latest.createdAt,
-            }
-          : null,
-        reportCount: Number(countRows[0]?.count ?? 0),
-        activeJob,
-      });
-    }
+        .where(inArray(reports.repoId, repoIds))
+        .orderBy(desc(reports.createdAt));
+      for (const row of allReports) {
+        if (!latestByRepo.has(row.repoId)) {
+          latestByRepo.set(row.repoId, {
+            id: row.id,
+            periodStart: row.periodStart,
+            periodEnd: row.periodEnd,
+            healthScore: row.healthScore,
+            pdfStatus: row.pdfStatus,
+            emailStatus: row.emailStatus,
+            createdAt: row.createdAt,
+          });
+        }
+        countByRepo.set(row.repoId, (countByRepo.get(row.repoId) ?? 0) + 1);
+      }
 
-    result.push({
-      id: orgId,
-      name: orgRow.name,
-      plan: orgRow.plan,
-      repoLimit: PLAN_LIMITS[orgRow.plan],
-      repos: dashRepos,
-      deadJobs: await countDeadJobsForOrg(orgId),
-      deadJobError: await latestDeadJobError(orgId),
-    });
+      // Latest job status per repo drives the polling-refresh UX (fixer round).
+      // SQLite bare-column + MAX(): non-aggregated columns come from the
+      // max(created_at) row, giving the newest job's status per repo.
+      const jobRows = await getClient().execute({
+        sql: `SELECT repo_id, status, MAX(created_at) AS m FROM report_jobs
+              WHERE repo_id IN (${repoPlaceholders}) GROUP BY repo_id`,
+        args: repoIdArgs,
+      });
+      const statusByRepo = new Map<string, string>();
+      for (const row of jobRows.rows) {
+        statusByRepo.set(String(row.repo_id), String(row.status));
+      }
+
+      // Dead-letter jobs + latest stable failure code per org (one query each).
+      const deadRows = await getClient().execute({
+        sql: `SELECT org_id, count(*) AS c FROM report_jobs
+              WHERE org_id IN (${orgPlaceholders}) AND status = 'dead' GROUP BY org_id`,
+        args: orgIdArgs,
+      });
+      const deadByOrg = new Map<string, number>();
+      for (const row of deadRows.rows) {
+        deadByOrg.set(String(row.org_id), Number(row.c ?? 0));
+      }
+      const deadErrRows = await getClient().execute({
+        sql: `SELECT org_id, last_error, MAX(run_at) AS m FROM report_jobs
+              WHERE org_id IN (${orgPlaceholders}) AND status = 'dead' AND last_error IS NOT NULL
+              GROUP BY org_id`,
+        args: orgIdArgs,
+      });
+      const deadErrByOrg = new Map<string, string>();
+      for (const row of deadErrRows.rows) {
+        deadErrByOrg.set(String(row.org_id), String(row.last_error));
+      }
+
+      for (const orgRow of orgRows) {
+        const orgRepos = repoRows.filter((r) => r.orgId === orgRow.id);
+        const dashRepos: DashboardRepo[] = orgRepos.map((repo) => {
+          const latest = latestByRepo.get(repo.id) ?? null;
+          const jobStatus = statusByRepo.get(repo.id) ?? null;
+          return {
+            id: repo.id,
+            ghOwner: repo.ghOwner,
+            ghName: repo.ghName,
+            defaultBranch: repo.defaultBranch,
+            isPrivate: repo.isPrivate === 1,
+            removed: repo.removedAt !== null,
+            latestReport: latest,
+            reportCount: countByRepo.get(repo.id) ?? 0,
+            activeJob: jobStatus === "pending" || jobStatus === "running",
+          };
+        });
+        result.push({
+          id: orgRow.id,
+          name: orgRow.name,
+          plan: orgRow.plan,
+          repoLimit: PLAN_LIMITS[orgRow.plan],
+          repos: dashRepos,
+          deadJobs: deadByOrg.get(orgRow.id) ?? 0,
+          deadJobError: deadErrByOrg.get(orgRow.id) ?? null,
+        });
+      }
+    } else {
+      // Orgs with no repos at all.
+      for (const orgRow of orgRows) {
+        result.push({
+          id: orgRow.id,
+          name: orgRow.name,
+          plan: orgRow.plan,
+          repoLimit: PLAN_LIMITS[orgRow.plan],
+          repos: [],
+          deadJobs: 0,
+          deadJobError: null,
+        });
+      }
+    }
   }
 
   return { accountId: viewer.accountId, login: viewer.login, orgs: result };
