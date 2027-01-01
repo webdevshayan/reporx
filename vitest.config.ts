@@ -2,6 +2,9 @@ import { defineConfig } from "vitest/config";
 import path from "node:path";
 
 export default defineConfig({
+  // Next's tsconfig uses jsx:"preserve"; vitest's esbuild needs the automatic
+  // runtime to execute page components in the render test (SEO meta test).
+  esbuild: { jsx: "automatic" },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),
@@ -11,7 +14,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ["test/**/*.test.ts"],
+    include: ["test/**/*.test.ts", "test/**/*.test.tsx"],
     environment: "node",
     pool: "forks",
     setupFiles: ["test/helpers/vitest-setup.ts"],
