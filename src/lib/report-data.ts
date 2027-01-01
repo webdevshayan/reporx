@@ -20,7 +20,7 @@ export const checksOutputSchema = z.object({
       check_id: z.string(),
       status: z.enum(["pass", "warn", "fail", "error", "skipped"]),
       score: z.number(),
-      metrics: z.record(z.union([z.number(), z.boolean(), z.string(), z.null(), z.record(z.number())])),
+      metrics: z.record(z.string(), z.union([z.number(), z.boolean(), z.string(), z.null(), z.record(z.string(), z.number())])),
       issues: z.array(
         z.object({
           severity: z.enum(["critical", "high", "medium", "low"]),
@@ -35,7 +35,7 @@ export const checksOutputSchema = z.object({
   ),
   health_score: z.number(),
   run_at: z.string(),
-  durations: z.record(z.number()),
+  durations: z.record(z.string(), z.number()),
   tarball_status: z.enum(["ok", "too_large", "truncated", "absent"]),
   engine_version: z.string(),
 });

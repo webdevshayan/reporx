@@ -16,14 +16,14 @@ const metricValueSchema = z.union([
   z.boolean(),
   z.string().max(200),
   z.null(),
-  z.record(z.number()),
+  z.record(z.string(), z.number()),
 ]);
 
 export const checkResultProjectionSchema = z.object({
   check_id: z.string(),
   status: z.enum(["pass", "warn", "fail", "error", "skipped"]),
   score: z.number().min(0).max(100),
-  metrics: z.record(metricValueSchema),
+  metrics: z.record(z.string(), metricValueSchema),
   issues: z.array(
     z.object({
       severity: z.enum(["critical", "high", "medium", "low"]),
