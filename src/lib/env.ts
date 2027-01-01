@@ -17,6 +17,8 @@ const devFallback = "file:./data/reporx.db";
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1).optional(),
   DATABASE_AUTH_TOKEN: z.string().min(1).optional(),
+  /** Platform-injected alias for DATABASE_AUTH_TOKEN (Turso CLI default name). */
+  TURSO_AUTH_TOKEN: z.string().min(1).optional(),
   GH_TOKEN: z.string().min(1).optional(),
   SESSION_SECRET: z.string().min(1).optional(),
   CRON_SECRET: z.string().min(1).optional(),
@@ -26,10 +28,21 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().min(1).optional(),
   EMAIL_FROM: z.string().min(1).optional(),
   BLOB_READ_WRITE_TOKEN: z.string().min(1).optional(),
+  /** Platform-connected Blob store id (OIDC auth; see server/pdf/store.ts). */
+  BLOB_STORE_ID: z.string().min(1).optional(),
   STRIPE_SECRET_KEY: z.string().min(1).optional(),
   WEBHOOK_SECRET: z.string().min(1).optional(),
   ALLOW_PAT_SIGNIN: z.string().optional(),
+  /** Public origin for canonical URLs/sitemap (SEO); falls back to VERCEL_URL. */
+  APP_URL: z.string().min(1).optional(),
+  /** Future GitHub OAuth App flow (documented follow-up, unused this session). */
+  GITHUB_CLIENT_ID: z.string().min(1).optional(),
+  GITHUB_CLIENT_SECRET: z.string().min(1).optional(),
   VERCEL: z.string().optional(),
+  /** Per-deployment URL injected by Vercel (e.g. "reporx-xyz.vercel.app"). */
+  VERCEL_URL: z.string().min(1).optional(),
+  /** Vercel's stable production domain (build+runtime injected). */
+  VERCEL_PROJECT_PRODUCTION_URL: z.string().min(1).optional(),
 });
 
 let databaseDegraded = false;
@@ -85,7 +98,26 @@ if (!parsed.success) {
 }
 
 export const DATABASE_URL = resolveDatabaseUrl();
-export const DATABASE_AUTH_TOKEN = process.env.DATABASE_AUTH_TOKEN;
+/** Auth token for libsql:// — DATABASE_AUTH_TOKEN, or the Turso CLI alias. */
+export const DATABASE_AUTH_TOKEN =
+  process.env.DATABASE_AUTH_TOKEN ?? process.env.TURSO_AUTH_TOKEN;
+
+/**
+ * Public origin for canonical URLs, OpenGraph metadata, robots.txt and the
+ * sitemap (SEO). Precedence: APP_URL → VERCEL_PROJECT_PRODUCTION_URL (Vercel's
+ * stable production domain, injected at build+runtime) → VERCEL_URL
+ * (per-deployment) → localhost (dev). Never logs — it is public info, but
+ * keep the rule uniform.
+ */
+export function appUrl(): string {
+  const explicit = process.env.APP_URL?.trim();
+  if (explicit && /^https?:\/\//.test(explicit)) return explicit.replace(/\/+$/, "");
+  const prodDomain = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (prodDomain) return `https://${prodDomain.replace(/\/+$/, "")}`;
+  const vercelUrl = process.env.VERCEL_URL?.trim();
+  if (vercelUrl) return `https://${vercelUrl.replace(/\/+$/, "")}`;
+  return "http://localhost:3000";
+}
 /** True when the DB is the serverless temp-file fallback (not durable). */
 export const DATABASE_DEGRADED = (): boolean => databaseDegraded;
 

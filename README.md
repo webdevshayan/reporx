@@ -34,15 +34,18 @@ Deploy is push-to-`main` → GitHub Actions → `vercel build --prod / deploy --
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` / `DATABASE_AUTH_TOKEN` | yes | Turso (libSQL); `file:./local.db` fallback for dev/CI |
+| `DATABASE_URL` / `DATABASE_AUTH_TOKEN` | yes | Turso (libSQL); `file:./local.db` fallback for dev/CI. `TURSO_AUTH_TOKEN` is accepted as an alias for the auth token |
 | `GH_TOKEN` | yes | Operator GitHub PAT — server-side only |
 | `SESSION_SECRET` | yes | Session cookie signing + token encryption key |
 | `CRON_SECRET` | yes | Bearer auth for cron/queue endpoints |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | yes | OpenRouter (e.g. `meta-llama/llama-3.3-70b-instruct`) |
+| `APP_URL` | optional | Public origin for canonical URLs, robots.txt and sitemap.xml (SEO); falls back to `VERCEL_URL`, then localhost |
 | `RESEND_API_KEY` / `EMAIL_FROM` | optional | Email delivery; unset → dry-run mode |
-| `BLOB_READ_WRITE_TOKEN` | optional | Vercel Blob for PDF storage |
+| `BLOB_READ_WRITE_TOKEN` / `BLOB_STORE_ID` | optional | Vercel Blob for PDF storage (classic token, or platform-connected store id with OIDC auth) |
 | `STRIPE_SECRET_KEY` | optional | Billing; unset → honest `NotConfigured` gating |
+| `WEBHOOK_SECRET` | optional | Stripe webhook signature verification (5-min replay window) |
 | `ALLOW_PAT_SIGNIN` | optional | PAT sign-in until GitHub OAuth App lands |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | optional | Future OAuth App flow (documented follow-up, unused) |
 
 Full reference with behavior notes: [`.env.example`](.env.example).
 
@@ -54,6 +57,8 @@ Full reference with behavior notes: [`.env.example`](.env.example).
 | [`docs/checks.md`](docs/checks.md) | Every check: inputs, outputs, scoring, caps, LLM payload shape |
 | [`docs/pdf.md`](docs/pdf.md) | PDF document design, one-source-of-truth loader, XSS rules, Blob storage |
 | [`docs/security.md`](docs/security.md) | Threat model, auth, LLM hygiene, PII, 10 numbered IDOR scenarios, rate limits |
+| [`docs/security-review.md`](docs/security-review.md) | Adversarial security review: per-scenario verdicts, fixes, attack tests |
+| [`docs/perf-seo-review.md`](docs/perf-seo-review.md) | Performance budgets (measured) + SEO surfaces (robots/sitemap/meta/noindex) |
 | [`docs/data-model.md`](docs/data-model.md) | Drizzle schema, indexes, uniqueness constraints |
 | [`docs/api.md`](docs/api.md) | Pages, server actions, HTTP API, email sender contract |
 | [`docs/release-plan.md`](docs/release-plan.md) | Six milestones v0.1.0 → v0.6.0 with acceptance criteria |
