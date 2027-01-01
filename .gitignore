@@ -19,8 +19,8 @@ next-env.d.ts
 *.pem
 *.key
 
-# local databases (dev fallback lives here)
-data/
+# local databases (dev fallback lives here — root-anchored so src/server/checks/data/ stays tracked)
+/data/
 *.db
 *.db-journal
 *.db-wal
@@ -30,8 +30,7 @@ data/
 coverage/
 .nyc_output/
 
-# drizzle
-drizzle/meta/
+# drizzle (meta journal is committed — db:migrate and db:smoke need it)
 
 # misc
 .DS_Store
