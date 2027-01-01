@@ -1,0 +1,47 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: file:/tmp/reporx-ci.db
+      SESSION_SECRET: ci-session-secret-ci-session-secret-32b
+      CRON_SECRET: ci-cron-secret-not-a-real-secret
+      GH_TOKEN: ""
+      LLM_API_KEY: "" # tests/e2e run fully offline against fixtures
+      LLM_BASE_URL: http://127.0.0.1:9 # e2e overrides this with the mock server
+      LLM_MODEL: meta-llama/llama-3.3-70b-instruct
+      ALLOW_PAT_SIGNIN: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Secrets scan (release-plan M1.5)
+        run: npm run scan:secrets
+      - name: Migration smoke (file: DB)
+        run: npm run db:smoke
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build
+      - name: Unit tests
+        run: npm test
+      - name: Security grep gates (release-plan M6.6)
+        run: node scripts/security-grep.mjs
+      - name: E2E integration (offline, mocked LLM)
+        run: npm run test:e2e
