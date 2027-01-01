@@ -2,7 +2,10 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getStripeAdapter, PRICING_TIERS } from "@/server/stripe/adapter";
 
-/** Pricing page (docs/api.md §2): static; honest Stripe notice when unset. */
+/** Pricing page (docs/api.md §2): honest Stripe notice when unset; dynamic so
+ * canonical/OG resolve the runtime origin (see landing page note). */
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Pricing",
   description:

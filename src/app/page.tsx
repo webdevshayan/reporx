@@ -2,8 +2,12 @@ import Link from "next/link";
 import type { Metadata } from "next";
 
 /**
- * Landing page — static per docs/api.md §2.
+ * Landing page — public marketing surface. Dynamic so the canonical/OG URLs
+ * resolve the runtime origin (APP_URL) instead of whatever existed at build
+ * time; the page is trivially cheap to render.
  */
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   alternates: { canonical: "/" },
   openGraph: {
