@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { createClient, type Client } from "@libsql/client";
 import { ensureSchema } from "@/db/ensureSchema";
@@ -6,7 +6,6 @@ import { STATEMENTS } from "@/db/ensureStatements.mjs";
 import { rateLimit, RATE_LIMITS } from "@/server/ratelimit";
 import { enqueueReportJob } from "@/server/report/queue";
 import { __setClientForTests } from "@/db";
-import { createTestDb } from "../../helpers/testdb";
 
 /**
  * Fixer-round-2 tests: the production sign-in/run-now 500s traced to
