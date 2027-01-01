@@ -273,8 +273,9 @@ describe("full pipeline E2E (mocked GitHub + mocked LLM → report row)", () => 
     expect(result.status).toBe("done");
     const rows = await db.rawSql<{ summary_md: string; email_status: string }>(`SELECT summary_md, email_status FROM reports WHERE repo_id = ?`, [repoId]);
     expect(rows[0]?.summary_md).toContain("Weekly health"); // fallback template
-    // Owner has no public email → honest skipped status.
-    expect(rows[0]?.email_status).toBe("skipped");
+    // Owner has no public email → DryRun contract (docs/api.md §5) still
+    // records 'dry-run' with a non-routable placeholder recipient.
+    expect(rows[0]?.email_status).toBe("dry-run");
   }, 30_000);
 
   it("two concurrent drains on one job produce exactly one report row (M5.1)", async () => {

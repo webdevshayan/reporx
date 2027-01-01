@@ -100,8 +100,9 @@ export function assertDatabaseConfigured(): void {
   }
 }
 
+/** Blob credentials present: classic rw token OR a platform-connected store. */
 export const HAS_BLOB_TOKEN = (): boolean =>
-  Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+  Boolean(process.env.BLOB_READ_WRITE_TOKEN) || Boolean(process.env.BLOB_STORE_ID);
 
 export const APP_VERSION = "0.1.0";
 

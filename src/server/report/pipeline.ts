@@ -336,20 +336,37 @@ export async function runPipelineJob(deps: PipelineDeps = {}): Promise<PipelineR
       return finish({ status: "released", stage: "llm" });
     }
 
-    // ── Stage 6–7: PDF render + blob store (skip honestly without token) ─
+    // ── Stage 6–7: PDF render + blob store (skip honestly without creds) ─
     // Report id is generated before rendering so the Blob pathname
-    // reports/{reportId}/{token}.pdf is stable across resumes.
+    // reports/{reportId}/{token}.pdf is stable across resumes. Sub-step
+    // failures are logged per phase (fixer round 3) — pdf_status='failed'
+    // is honest, and the CAUSE is visible in production logs.
     const generatedReportId = hexId("rpt_");
     let pdfBase64: string | null = null;
     let pdfUrl: string | null = null;
     let pdfToken: string | null = null;
     let pdfStatus: "pending" | "stored" | "skipped" | "failed" = "pending";
 
+    const logPdfPhase = (phase: "trend" | "render" | "upload", error: unknown): void => {
+      const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      console.error(
+        JSON.stringify({
+          event: "pdf_stage_failed",
+          job_id: job.id,
+          report_id: generatedReportId,
+          phase,
+          message: message.slice(0, 500).replace(/[\r\n]+/g, " "),
+        }),
+      );
+    };
+
     if (job.stage && cache.pdfBase64 !== undefined) {
       pdfBase64 = cache.pdfBase64 || null;
       pdfToken = cache.pdfToken ?? null;
       pdfStatus = pdfBase64 ? "stored" : "skipped";
     } else {
+      // Phase 1: trend (empty for a first report — MUST NOT throw).
+      let trend: Array<{ periodStart: string; score: number }> = [];
       try {
         const db = getDb();
         const trendRows = await db
@@ -358,6 +375,14 @@ export async function runPipelineJob(deps: PipelineDeps = {}): Promise<PipelineR
           .where(and(eq(reports.repoId, job.repoId), lt(reports.periodStart, period.start)))
           .orderBy(desc(reports.createdAt))
           .limit(8);
+        trend = trendRows.reverse().map((r) => ({ periodStart: r.periodStart, score: r.score }));
+      } catch (error) {
+        logPdfPhase("trend", error); // render proceeds with an empty trend
+      }
+
+      // Phase 2: render (≤10 s budget, CPU-only, built-in fonts).
+      let buffer: Buffer | null = null;
+      try {
         const data = buildReportData(
           {
             reportId: generatedReportId,
@@ -378,27 +403,44 @@ export async function runPipelineJob(deps: PipelineDeps = {}): Promise<PipelineR
             pdfStatus: "pending",
             emailStatus: "pending",
           },
-          trendRows.reverse().map((r) => ({ periodStart: r.periodStart, score: r.score })),
+          trend,
         );
         if (data === "corrupt") throw new Error("report_data_corrupt");
-        const buffer = await renderReportPdf(data);
-        pdfBase64 = buffer.toString("base64");
-        pdfToken = newPdfToken();
-        const stored = await putReportPdf(generatedReportId, buffer, pdfToken);
-        if (stored) {
-          pdfUrl = stored.url;
-          pdfStatus = "stored";
-        } else {
-          pdfStatus = "skipped";
-        }
-        cache.pdfBase64 = pdfBase64;
-        cache.pdfToken = pdfToken;
-        await saveStageCache(job.id, cache);
-        await markJobStage(job.id, "pdf", Date.now());
+        buffer = await renderReportPdf(data);
       } catch (error) {
-        void error;
+        // Render failure keeps the report valuable: checks/summary still
+        // persist below with pdf_status='failed' (the coordinator-observed
+        // contract); the cause is now visible in the logs.
+        logPdfPhase("render", error);
         pdfStatus = "failed";
         pdfBase64 = null;
+        pdfToken = null;
+      }
+
+      // Phase 3: upload (OIDC+store id for platform-connected stores).
+      if (buffer === null) {
+        // Render failed — skip upload; the report persists with pdf_status failed.
+      } else {
+        try {
+          pdfBase64 = buffer.toString("base64");
+          pdfToken = newPdfToken();
+          const stored = await putReportPdf(generatedReportId, buffer, pdfToken);
+          if (stored) {
+            pdfUrl = stored.url;
+            pdfStatus = "stored";
+          } else {
+            pdfStatus = "skipped";
+          }
+          cache.pdfBase64 = pdfBase64;
+          cache.pdfToken = pdfToken;
+          await saveStageCache(job.id, cache);
+          await markJobStage(job.id, "pdf", Date.now());
+        } catch (error) {
+          logPdfPhase("upload", error);
+          pdfStatus = "failed";
+          pdfBase64 = null;
+          pdfToken = null;
+        }
       }
     }
 
@@ -463,11 +505,18 @@ export async function runPipelineJob(deps: PipelineDeps = {}): Promise<PipelineR
     await markJobStage(job.id, "persist", Date.now());
 
     // ── Stage 9: email — only after commit, with the email_status guard ──
+    // Contract (docs/api.md §5): DryRunSender active (RESEND_API_KEY unset)
+    // ALWAYS records email_status='dry-run' with one structured log line —
+    // even when the owner has no public email (a non-routable placeholder
+    // recipient keeps the log PII-free). 'skipped' is reserved for the live
+    // sender with no configured recipient.
     let emailStatus: "pending" | "sent" | "dry-run" | "failed" | "skipped" = "pending";
     if (emailPending) {
       await markJobStage(job.id, "email", Date.now());
       try {
-        const to = await fetchOwnerEmail(token, ownerAccountId, deps.fetchImpl ?? fetch);
+        const realTo = await fetchOwnerEmail(token, ownerAccountId, deps.fetchImpl ?? fetch);
+        const dryRun = sender.name === "dry-run";
+        const to = realTo ?? (dryRun ? "reports@reporx.invalid" : null);
         if (!to) {
           emailStatus = "skipped";
         } else {
