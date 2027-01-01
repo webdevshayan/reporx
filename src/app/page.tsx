@@ -1,8 +1,19 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 
 /**
  * Landing page — static per docs/api.md §2.
  */
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+  openGraph: {
+    url: "/",
+    title: "RepoRx — weekly repo health reports",
+    description:
+      "Add the repos you maintain. Every week RepoRx runs a check engine over each one, renders a PDF from the same data the dashboard shows, and emails it to you.",
+  },
+};
+
 export default function LandingPage() {
   return (
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col px-6 py-16">

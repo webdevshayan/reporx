@@ -1,9 +1,16 @@
 import { redirect } from "next/navigation";
+import type { Metadata } from "next";
 import { getCurrentSession, patSigninEnabled } from "@/server/auth/session";
 import { SigninForm } from "./SigninForm";
 
 /** /signin (docs/api.md §2): PAT sign-in behind ALLOW_PAT_SIGNIN; dynamic. */
 export const dynamic = "force-dynamic";
+
+// Gated surface — never indexed (SEO review).
+export const metadata: Metadata = {
+  title: "Sign in",
+  robots: { index: false, follow: false },
+};
 
 export default async function SigninPage() {
   const session = await getCurrentSession();

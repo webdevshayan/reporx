@@ -1,7 +1,21 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { getStripeAdapter, PRICING_TIERS } from "@/server/stripe/adapter";
 
 /** Pricing page (docs/api.md §2): static; honest Stripe notice when unset. */
+export const metadata: Metadata = {
+  title: "Pricing",
+  description:
+    "RepoRx plans: Free forever for 1 repo, Org at $29/month for up to 25 repos. Weekly PDF repo health reports, 9 checks per run, dashboard history and trend charts.",
+  alternates: { canonical: "/pricing" },
+  openGraph: {
+    url: "/pricing",
+    title: "RepoRx pricing",
+    description:
+      "Free forever for 1 repo, Org at $29/month for up to 25 repos. Weekly PDF repo health reports with 9 checks per run.",
+  },
+};
+
 export default function PricingPage() {
   const configured = getStripeAdapter().isConfigured();
   return (

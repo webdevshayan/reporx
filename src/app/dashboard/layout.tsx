@@ -1,8 +1,15 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getCurrentSession } from "@/server/auth/session";
 
 export const dynamic = "force-dynamic";
+
+// Gated surface — never indexed (SEO review): /dashboard, /dashboard/billing,
+// /dashboard/reports/* all inherit this noindex via the layout.
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await getCurrentSession();
