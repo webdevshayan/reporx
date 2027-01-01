@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
 import { createTestDb, seedOrg, seedRepo } from "../../helpers/testdb";
 import type { TestDb } from "../../helpers/testdb";
-import { encryptSecret } from "@/server/auth/crypto";
 import { createSession } from "@/server/auth/session";
 import { runPipelineJob } from "@/server/report/pipeline";
 import { enqueueAndDrainNow } from "@/server/report/run-now";
