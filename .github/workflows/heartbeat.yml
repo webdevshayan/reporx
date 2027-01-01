@@ -1,0 +1,36 @@
+name: queue-heartbeat
+
+on:
+  schedule:
+    # Queue pulse every 30 minutes (docs/architecture.md §8): claims and runs
+    # one queued report job per invocation. Vercel Hobby crons cap at 1/day,
+    # so /api/cron/weekly only does the daily pulse.
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: queue-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: POST /api/queue/drain
+        run: |
+          APP_URL="${APP_URL:-https://reporx.vercel.app}"
+          HTTP_CODE=$(curl -s -o /tmp/drain.json -w "%{http_code}" -X POST \
+            "$APP_URL/api/queue/drain" \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            --max-time 55 || echo "000")
+          cat /tmp/drain.json 2>/dev/null || true
+          echo "heartbeat http_code=$HTTP_CODE"
+          # 200 (drained) is fine; anything else is an error worth flagging.
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::queue drain failed with $HTTP_CODE"
+            exit 1
+          fi
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
