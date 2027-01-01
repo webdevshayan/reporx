@@ -39,6 +39,15 @@ export function ensureDb(): Promise<Client> {
   if (!readyPromise) {
     readyPromise = (async () => {
       assertDatabaseConfigured(); // hard-fail bare production runs at first DB access, never at build
+      // Observability (fixer round 2): log WHICH database resolved, once.
+      // Process env beats .env files — operators must see the effective URL
+      // (file paths only; never the auth token).
+      console.log(
+        JSON.stringify({
+          event: "db_ready",
+          url: DATABASE_URL.startsWith("libsql://") ? DATABASE_URL.split("?")[0] : DATABASE_URL,
+        }),
+      );
       const c = getClient();
       if (DATABASE_URL.startsWith("file:")) {
         // Ensure the parent directory exists for file paths.

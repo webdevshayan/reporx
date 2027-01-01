@@ -4,20 +4,27 @@ import { enqueueManualJob } from "./pipeline";
 import { runPipelineJob } from "./pipeline";
 
 /**
- * Run-now core (fixer round 2027-01-01): enqueue a manual job for the
- * in-progress period, then attempt an immediate in-request drain of THAT job
- * (≤ pipeline wall budget of 45 s, inside a 60 s function). On success the
- * caller revalidates the dashboard and the row flips from "no report yet" to
- * the score without a reload. On deadline/failure the job stays queued for
- * the 30-minute heartbeat (which maps APP_URL + CRON_SECRET in its step env).
- * No cookies/revalidate here — the server action wraps this with those.
+ * Run-now core (fixer round 2): enqueue a manual job for the in-progress
+ * period, then attempt an immediate in-request drain of THAT job (≤ pipeline
+ * wall budget of 45 s, inside a 60 s function). On success the caller
+ * revalidates the dashboard and the row flips from "no report yet" to the
+ * score without a reload. On deadline/failure the job stays queued for the
+ * 30-minute heartbeat.
+ *
+ * Round-2 fix: the manual slot is UNIQUE(repo_id, period_start, kind). A
+ * FAILED job from an earlier attempt occupies that slot forever — ON CONFLICT
+ * DO NOTHING yields enqueued=false and (before this fix) the action silently
+ * did nothing while returning 200. An explicit Run now is a deliberate,
+ * rate-limited user action: retryable states (failed/dead/pending-with-backoff)
+ * are RESET to pending (attempts cleared, error cleared) and drained now.
+ * Only a genuinely terminal 'done' skips the drain.
  */
 export interface RunNowResult {
   enqueued: boolean;
   drained: boolean;
   jobId: string | null;
   reportId?: string;
-  jobStatus?: "done" | "failed" | "released" | "queued";
+  jobStatus?: "done" | "failed" | "released" | "queued" | "retrying" | "running";
 }
 
 export async function enqueueAndDrainNow(
@@ -52,10 +59,25 @@ export async function enqueueAndDrainNow(
   }
   const jobId = String(jobRow.id);
   const existingStatus = String(jobRow.status);
-  if (existingStatus === "done" || existingStatus === "dead") {
-    // Already terminal (deduped rerun) — nothing to drain in-request.
-    return { enqueued, drained: false, jobId, jobStatus: existingStatus === "done" ? "done" : "queued" };
+
+  if (existingStatus === "done") {
+    // Report already exists for this period — nothing to drain.
+    return { enqueued, drained: false, jobId, jobStatus: "done" };
   }
+  if (existingStatus === "running") {
+    // Already in flight (this or another invocation). The stale-lock window
+    // covers crashed runners; do not double-drain.
+    return { enqueued, drained: false, jobId, jobStatus: "running" };
+  }
+
+  // failed | dead | pending(with future run_at): reset to a claimable state.
+  // attempts=0 unblocks the dead-letter terminal state for explicit retries.
+  await getClient().execute({
+    sql: `UPDATE report_jobs
+          SET status = 'pending', run_at = ?, attempts = 0, last_error = NULL, stage = NULL, locked_at = NULL
+          WHERE id = ?`,
+    args: [now, jobId],
+  });
 
   // In-request drain, targeting our job. The pipeline enforces its own 45 s
   // wall budget and releases the job back to pending on breach (heartbeat
@@ -72,6 +94,10 @@ export async function enqueueAndDrainNow(
   }
   if (result.status === "released") {
     return { enqueued, drained: false, jobId, jobStatus: "released" };
+  }
+  if (result.status === "skipped") {
+    // Claim lost (another worker) — the job stays queued for the heartbeat.
+    return { enqueued, drained: false, jobId, jobStatus: "queued" };
   }
   return {
     enqueued,
