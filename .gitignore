@@ -39,3 +39,11 @@ coverage/
 .turbo
 .idea/
 .vscode/
+
+# secrets & local state — fleet standard (audit 2027-01-02)
+*.keystore
+*.jks
+*.p12
+id_rsa*
+.aws/
+.vercel/
