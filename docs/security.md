@@ -73,7 +73,7 @@ All ids are unguessable-or-authorized; default responses are `404` (not `403`) s
 1. **Report detail across orgs** — Org A requests `/dashboard/reports/{id}` of Org B's report (numeric-ish id guessing).
    *Mitigation:* loader joins `reports → repos → orgs` and filters `orgs.owner_account_id = session.account_id`; miss → 404. *Test:* seeded two-org fixture, cross-org fetch → 404.
 2. **Repo add to a foreign org** — `addRepo({orgId: B, ...})` called by A's session (forged client input).
-   *Mitigation:* server action derives the org from the session and ignores client-supplied org ids entirely; inputs carry no `orgId` at all — the action resolves the session's org. *Test:* forged-payload action call → operates on (or fails against) the caller's org only.
+   *Mitigation:* server action derives the org from the session and ignores client-supplied org ids entirely; inputs carry no `orgId` at all; the action resolves the session's org. *Test:* forged-payload action call → operates on (or fails against) the caller's org only.
 3. **PDF route across orgs** — `GET /reports/{id}/pdf` for B's report by A.
    *Mitigation:* route performs the same membership check before redirecting to Blob; miss → 404. *Test:* cross-org PDF request → 404, no redirect emitted.
 4. **pdf_url enumeration** — Blob URLs are public-with-token; attacker tries to enumerate B's PDFs.

@@ -110,7 +110,7 @@ export function getEmailSender(): EmailSender {
 ```
 
 - **ResendSender** — sends via Resend REST (`POST /emails` with attachment), `from` = `EMAIL_FROM`. Sets `email_status='sent'` (+ provider ref) or `'failed'`.
-- **DryRunSender** — **no network**. Writes one structured log line (`{"event":"email_dry_run","to_domain_only":…,"report_id":…}` — no full address) and the pipeline records `email_status='dry-run'`. The pipeline is complete and testable end-to-end without email credentials; the dashboard shows the honest "dry-run" state.
+- **DryRunSender** — **no network**. Writes one structured log line (`{"event":"email_dry_run","to_domain_only":…,"report_id":…}`, with no full address) and the pipeline records `email_status='dry-run'`. The pipeline is complete and testable end-to-end without email credentials; the dashboard shows the honest "dry-run" state.
 - Both senders receive the **same input contract** and are covered by the same unit tests (input validation, no PII beyond the recipient, attachment correctness).
 
 ## 6. `vercel.json` (cron config)
@@ -123,5 +123,5 @@ Single daily cron (Hobby cap). All other scheduling is pulse logic in-app; the A
 
 ## 7. Error handling conventions
 
-- Route handlers: `401` unauthorized (generic), `404` not-found-or-not-yours (no existence oracle), `402/422`-range replaced by `200` with `ok:false` + reason for machine endpoints (cron callers need robust parseable results), `500` with generic body (details in logs only, ids-only).
+- Route handlers: `401` unauthorized (generic), `404` not-found-or-not-yours (no existence oracle), `402/422`-range replaced by `200` with `ok:false` + reason for machine endpoints (cron callers need solid parseable results), `500` with generic body (details in logs only, ids-only).
 - Actions: typed `ActionError { code: "validate" | "auth" | "plan_gate" | "rate_limited" | "conflict" | "not_found" | "internal", message: string (human, safe) }`.

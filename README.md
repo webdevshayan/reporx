@@ -2,7 +2,7 @@
 
 **Weekly repo health reports as a PDF in your inbox.**
 
-Add the repos you maintain. Every week, RepoRx runs a check engine over each one — dependency advisories, outdated packages, committed secrets, hygiene signals — summarizes the results with an LLM (from **structured check data only, never your code**), renders a one-page PDF from the same data the dashboard shows, and emails it to you. The dashboard keeps the history and a trend chart so you can see the repo getting (or not getting) healthier.
+Add the repos you maintain. Every week, RepoRx runs a check engine over each one (dependency advisories, outdated packages, committed secrets, hygiene signals), summarizes the results with an LLM (from **structured check data only, never your code**), renders a one-page PDF from the same data the dashboard shows, and emails it to you. The dashboard keeps the history and a trend chart so you can see the repo getting (or not getting) healthier.
 
 ## How it works
 

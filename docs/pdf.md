@@ -31,7 +31,7 @@ async function loadReportData(reportId: string, viewer: Session): Promise<Report
 
 ## 2. Document design (A4)
 
-`@react-pdf/renderer` declarative tree — `<Document><Page><View><Text>` only. Built-in Helvetica family only (Helvetica, Helvetica-Bold, Helvetica-Oblique) — no remote font fetch, no user-supplied font paths (determinism + no path injection).
+`@react-pdf/renderer` declarative tree, with `<Document><Page><View><Text>` only. Built-in Helvetica family only (Helvetica, Helvetica-Bold, Helvetica-Oblique) — no remote font fetch, no user-supplied font paths (determinism + no path injection).
 
 ```
 Page 1..n, A4, margins 40pt:

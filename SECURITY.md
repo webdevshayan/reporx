@@ -27,8 +27,8 @@ Only the latest release line (`v0.x`, `main`) receives security fixes.
   128-bit tokens plus an org-scoped gate.
 - **Machine endpoints**: `CRON_SECRET` bearer with timing-safe comparison;
   webhook signature verification with a 5-minute replay window.
-- **LLM hygiene**: the model receives structured check metadata only — no
-  code, no secrets, no author identities — enforced by type design and a CI
+- **LLM hygiene**: the model receives structured check metadata only (no
+  code, no secrets, no author identities), enforced by type design and a CI
   canary test.
 - **Secret scan redaction**: findings carry `{rule_id, path, count}` only;
   matched values never leave the engine (compile-time guard).
