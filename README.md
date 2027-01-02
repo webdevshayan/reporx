@@ -63,6 +63,10 @@ Full reference with behavior notes: [`.env.example`](.env.example).
 | [`docs/api.md`](docs/api.md) | Pages, server actions, HTTP API, email sender contract |
 | [`docs/release-plan.md`](docs/release-plan.md) | Six milestones v0.1.0 → v0.6.0 with acceptance criteria |
 
+## Behind the code
+
+This project is built AI-assisted, and the git history shows it: some commits were written by coding agents working from a task plan, and the issue tracker mixes agent-opened plan items with human review findings. What stays human: the direction, the tradeoffs, and the sign-off on what ships. Security incidents are documented in SECURITY.md rather than scrubbed.
+
 ## License
 
 [MIT](LICENSE) © webdevshayan
